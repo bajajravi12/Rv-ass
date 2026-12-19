@@ -163,7 +163,9 @@ class RvSecurityPolicyTest {
         assertEquals("get_battery_status", com.rvassistant.android.automation.RvLocalCommandRouter.match("battery kitni hai")?.toolCall?.name)
         assertEquals("get_datetime", com.rvassistant.android.automation.RvLocalCommandRouter.match("abhi kitne baje hain")?.toolCall?.name)
         assertEquals("pause", com.rvassistant.android.automation.RvLocalCommandRouter.match("gaana roko")?.toolCall?.args?.get("action"))
-        assertEquals("open_settings", com.rvassistant.android.automation.RvLocalCommandRouter.match("display settings kholo")?.toolCall?.args?.get("page"))
+        val displaySettings = com.rvassistant.android.automation.RvLocalCommandRouter.match("display settings kholo")
+        assertEquals("open_settings", displaySettings?.toolCall?.name)
+        assertEquals("display", displaySettings?.toolCall?.args?.get("page"))
         assertEquals("prepare_call", com.rvassistant.android.automation.RvLocalCommandRouter.match("Rahul ko call karo")?.toolCall?.name)
         assertNull(com.rvassistant.android.automation.RvLocalCommandRouter.match("explain black holes in simple Hindi"))
     }

@@ -24,16 +24,16 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
-import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Radio
-import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Stop
-import androidx.compose.material.icons.filled.VolumeOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -444,7 +444,7 @@ fun AssistantScreen(
                                     ) {
                                         Text(src.title, fontSize = 11.sp, color = RvColors.AccentPrimary, modifier = Modifier.weight(1f, fill = false))
                                         Spacer(Modifier.width(4.dp))
-                                        Icon(Icons.Default.OpenInNew, null, modifier = Modifier.size(12.dp), tint = RvColors.AccentPrimary)
+                                        Icon(Icons.AutoMirrored.Filled.OpenInNew, null, modifier = Modifier.size(12.dp), tint = RvColors.AccentPrimary)
                                     }
                                 }
                             }
@@ -505,10 +505,10 @@ fun AssistantScreen(
                     shape = RoundedCornerShape(10.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = RvColors.AccentPrimary)
                 ) {
-                    Icon(Icons.Default.Send, contentDescription = "Send", modifier = Modifier.size(18.dp))
+                    Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send", modifier = Modifier.size(18.dp))
                 }
                 IconButton(onClick = onStopSpeaking) {
-                    Icon(Icons.Default.VolumeOff, contentDescription = "Stop speaking", tint = RvColors.TextSecondary)
+                    Icon(Icons.AutoMirrored.Filled.VolumeOff, contentDescription = "Stop speaking", tint = RvColors.TextSecondary)
                 }
             }
         }
