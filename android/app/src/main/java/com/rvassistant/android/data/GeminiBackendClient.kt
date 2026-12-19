@@ -33,7 +33,7 @@ data class SearchResponse(
 )
 
 /**
- * Calls the RV Assistant server proxy (/api/assistant/*).
+ * Calls the RV Assistant server proxy (/api/assistant/ endpoints).
  * No Gemini API key is ever bundled inside the Android APK.
  */
 class GeminiBackendClient {

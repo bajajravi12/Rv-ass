@@ -168,7 +168,7 @@ class RvAccessibilityService : AccessibilityService() {
         val candidates = root.findAccessibilityNodeInfosByText(cleaned).orEmpty()
         for (candidate in candidates) {
             val sensitive = RvSecurityPolicy.isSensitiveField(
-                label = "${candidate.text.orEmpty()} ${candidate.contentDescription.orEmpty()} ${candidate.hintText.orEmpty()}",
+                label = "${candidate.text?.toString().orEmpty()} ${candidate.contentDescription?.toString().orEmpty()} ${candidate.hintText?.toString().orEmpty()}",
                 isPassword = candidate.isPassword,
                 inputType = candidate.inputType
             )
@@ -211,7 +211,7 @@ class RvAccessibilityService : AccessibilityService() {
             )
 
         val sensitive = RvSecurityPolicy.isSensitiveField(
-            label = "${targetNode.text.orEmpty()} ${targetNode.hintText.orEmpty()} ${targetNode.contentDescription.orEmpty()}",
+            label = "${targetNode.text?.toString().orEmpty()} ${targetNode.hintText?.toString().orEmpty()} ${targetNode.contentDescription?.toString().orEmpty()}",
             isPassword = targetNode.isPassword,
             inputType = targetNode.inputType
         )
@@ -292,7 +292,7 @@ class RvAccessibilityService : AccessibilityService() {
     private fun findEditableNode(node: AccessibilityNodeInfo?, targetHint: String): AccessibilityNodeInfo? {
         if (node == null || !node.isVisibleToUser) return null
         if (node.isEditable) {
-            val combined = "${node.hintText.orEmpty()} ${node.contentDescription.orEmpty()} ${node.text.orEmpty()}".lowercase()
+            val combined = "${node.hintText?.toString().orEmpty()} ${node.contentDescription?.toString().orEmpty()} ${node.text?.toString().orEmpty()}".lowercase()
             if (targetHint.isEmpty() || combined.contains(targetHint.lowercase())) {
                 return node
             }

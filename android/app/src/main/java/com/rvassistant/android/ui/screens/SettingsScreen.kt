@@ -182,7 +182,7 @@ fun SettingsScreen(
                     }
                     Slider(
                         value = settings.speechRate,
-                        onValueChange = { val r -> onUpdate { it.copy(speechRate = r) } },
+                        onValueChange = { r -> onUpdate { it.copy(speechRate = r) } },
                         valueRange = 0.7f..1.5f,
                         colors = SliderDefaults.colors(thumbColor = RvColors.AccentPrimary, activeTrackColor = RvColors.AccentPrimary)
                     )
