@@ -3,7 +3,7 @@
 Hybrid (Offline + Online) Android voice assistant preserving the original RV Assistant UI, theme, and architecture.
 
 - **Identity:** `AARVI`
-- **Wake Phrase:** `"Only Rv"`
+- **Wake Phrase:** `"Vini"`
 - **User Address:** `Boss`
 - **Languages:** Hindi, Hinglish, and English
 
@@ -34,23 +34,25 @@ Push this repository to GitHub and open **Actions → Build RV Assistant Android
 - Without offline model/native libs: ~17 MB
 - Current bundled build (`arm64-v8a` + `armeabi-v7a` + `vosk-model-small-en-in-0.4`): ~75 MB
 
-## Offline Wake Word (`"Only Rv"`) — Acoustic Honesty & Custom Model Setup
+## Offline Wake Word (`"Vini"`) — Acoustic Honesty & Custom Model Setup
 Currently, `VoskWakeWordEngine.kt` uses **`vosk-model-small-en-in-0.4`** over silent 16kHz `AudioRecord` PCM (zero idle chime, zero cloud streaming) with:
-- Constrained phonetic grammar strictly for `"Only Rv"` (`"only rv"`, `"only r v"`, `"only are we"`, `"only our we"`, `"only r b"`, `"only arvi"`, `"[unk]"`).
+- **Low-chunk 40ms hotword pipeline** (`640` samples/chunk) with a **160ms pre-roll ring buffer** (4 chunks) and **energy VAD + 320ms hang-time gate** so silence skips Vosk decoding for lower CPU & battery usage while keeping the start of `"Vini"` intact.
+- **Quiet standby notification** (`IMPORTANCE_MIN`, silent, no badge, no live mic-percentage spam) — kept collapsed at the bottom of the shade as required by Android for foreground microphone services, with a Stop button.
+- Constrained phonetic grammar strictly for `"Vini"` (`"vini"`, `"vinny"`, `"vinnie"`, `"veeni"`, `"wini"`, `"winnie"`, `"veeny"`, `"veni"`, `"bini"`, `"binny"`, `"we knee"`, `"[unk]"`).
 - **Separate open-vocabulary offline command recognizer** sharing the already-loaded `Model` so commands work without internet.
-- TTS self-trigger suppression + 600ms tail guard.
+- TTS self-trigger suppression + 500ms tail guard.
 
-**Important limitation:** `vosk-model-small-en-in-0.4` is a general Indian-English model, not a dedicated acoustic model trained specifically on the phrase `"Only Rv"`. Real-device accuracy has **not** been acoustically certified in CI. For dedicated custom hotword accuracy:
+**Important limitation:** `vosk-model-small-en-in-0.4` is a general Indian-English model, not a dedicated acoustic model trained specifically on `"Vini"`. Noisy environments may still trigger occasional false wakes — lower the sensitivity slider in Settings if needed. Real-device accuracy has **not** been acoustically certified in CI. For dedicated custom hotword accuracy:
 
 ### Option A — Custom Sherpa-ONNX KWS Model (Recommended)
 1. Install `sherpa-onnx` keyword spotter assets (encoder/decoder/joiner `.onnx` + `tokens.txt`).
-2. Add your target keyword in `keywords.txt` using the model's tokenizer phones (e.g., `O N L Y  A R  V E E @Only Rv`).
-3. Place the model files under `android/app/src/main/assets/sherpa-kws-only-rv/`.
+2. Add your target keyword in `keywords.txt` using the model's tokenizer phones (e.g., `V I N I @Vini`).
+3. Place the model files under `android/app/src/main/assets/sherpa-kws-vini/`.
 4. Implement `OfflineWakeWordEngine` and assign it to `RvWakeWordService.registeredEngine`.
 
 ### Option B — Custom openWakeWord TFLite Model
-1. Train a binary classifier for `"Only Rv"` using `openWakeWord` synthetic TTS + negative audio (~30–60 minutes on Colab).
-2. Export `only_rv.tflite` into `android/app/src/main/assets/`.
+1. Train a binary classifier for `"Vini"` using `openWakeWord` synthetic TTS + negative audio (~30–60 minutes on Colab).
+2. Export `vini.tflite` into `android/app/src/main/assets/`.
 3. Implement `OfflineWakeWordEngine` consuming 16kHz PCM frames and set `RvWakeWordService.registeredEngine`.
 
 ## Required Permissions & Known Android Limits

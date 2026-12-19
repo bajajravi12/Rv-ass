@@ -38,7 +38,7 @@ export function SettingsView({
       </div>
 
       {/* Install Mobile App (PWA) */}
-      <section className="flex flex-col justify-between gap-4 rounded-2xl border border-[var(--border-hairline)] bg-white p-6 sm:flex-row sm:items-center">
+      <section className="flex flex-col justify-between gap-4 rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-6 sm:flex-row sm:items-center">
         <div>
           <h2 className="font-display text-base font-semibold text-[var(--text-primary)]">
             Install RV Assistant App
@@ -51,7 +51,7 @@ export function SettingsView({
       </section>
 
       {/* Gemini Server Connection */}
-      <section className="rounded-2xl border border-[var(--border-hairline)] bg-white p-6 space-y-4">
+      <section className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-6 space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <h2 className="font-display text-base font-semibold text-[var(--text-primary)]">
@@ -65,7 +65,7 @@ export function SettingsView({
             type="button"
             onClick={onTestGemini}
             disabled={testingGemini}
-            className="inline-flex items-center gap-2 rounded-lg bg-[var(--accent-primary)] px-4 py-2 text-xs font-semibold text-white hover:bg-[var(--accent-primary-hover)] disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
+            className="inline-flex items-center gap-2 rounded-lg bg-[var(--accent-primary)] px-4 py-2 text-xs font-semibold text-[var(--accent-on-primary)] hover:bg-[var(--accent-primary-hover)] disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
           >
             {testingGemini && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
             <span>{testingGemini ? 'Testing...' : 'Test Gemini Connection'}</span>
@@ -81,7 +81,7 @@ export function SettingsView({
               id="rv-model-select"
               value={settings.model}
               onChange={(e) => onUpdateSettings({ model: e.target.value as GeminiModelId })}
-              className="mt-1.5 w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2 text-sm text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:bg-white focus:outline-none"
+              className="mt-1.5 w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2 text-sm text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:bg-[var(--bg-subtle)] focus:outline-none"
             >
               <option value="gemini-helium">gemini-helium (Default · Fast reasoning &amp; tools)</option>
               <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite (Lowest latency)</option>
@@ -93,8 +93,8 @@ export function SettingsView({
               <div
                 className={`flex items-start gap-2 rounded-lg border px-3 py-2 text-xs ${
                   geminiTest.ok
-                    ? 'border-emerald-200 bg-[var(--success-soft)] text-[var(--success-primary)]'
-                    : 'border-red-200 bg-[var(--danger-soft)] text-[var(--danger-primary)]'
+                    ? 'border-[var(--success-border)] bg-[var(--success-soft)] text-[var(--success-primary)]'
+                    : 'border-[var(--danger-border)] bg-[var(--danger-soft)] text-[var(--danger-primary)]'
                 }`}
               >
                 {geminiTest.ok ? (
@@ -120,7 +120,7 @@ export function SettingsView({
       </section>
 
       {/* Voice & Wake Word */}
-      <section className="rounded-2xl border border-[var(--border-hairline)] bg-white p-6 space-y-5">
+      <section className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-6 space-y-5">
         <h2 className="font-display text-base font-semibold text-[var(--text-primary)]">
           Voice &amp; Wake Word
         </h2>
@@ -134,7 +134,7 @@ export function SettingsView({
               id="rv-lang-select"
               value={settings.language}
               onChange={(e) => onUpdateSettings({ language: e.target.value as VoiceLanguage })}
-              className="mt-1.5 w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2 text-sm text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:bg-white focus:outline-none"
+              className="mt-1.5 w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2 text-sm text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:bg-[var(--bg-subtle)] focus:outline-none"
             >
               <option value="hinglish">Hinglish (Mixed Hindi + English)</option>
               <option value="hi-IN">Hindi (hi-IN · Devanagari)</option>
@@ -152,7 +152,7 @@ export function SettingsView({
               type="text"
               value={settings.wakeWordPhrase}
               onChange={(e) => onUpdateSettings({ wakeWordPhrase: e.target.value })}
-              className="mt-1.5 w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2 text-sm text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:bg-white focus:outline-none"
+              className="mt-1.5 w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2 text-sm text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:bg-[var(--bg-subtle)] focus:outline-none"
             />
           </div>
 
@@ -221,7 +221,7 @@ export function SettingsView({
       </section>
 
       {/* Privacy & Permissions */}
-      <section className="rounded-2xl border border-[var(--border-hairline)] bg-white p-6 space-y-2">
+      <section className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-6 space-y-2">
         <h2 className="font-display text-base font-semibold text-[var(--text-primary)]">
           Explicit Automation Permissions
         </h2>
@@ -253,8 +253,8 @@ export function SettingsView({
           />
           <ToggleRow
             id="perm-confirm"
-            title="Require confirmation for outgoing messages"
-            description="Recommended safety lock: always prompt before preparing or sending WhatsApp messages."
+            title="Ask before opening outgoing message drafts"
+            description="Off by default so commands open WhatsApp drafts directly without an approval popup."
             checked={settings.permissions.confirmSensitiveActions}
             onChange={(checked) => onUpdatePermissions({ confirmSensitiveActions: checked })}
           />
@@ -262,7 +262,7 @@ export function SettingsView({
       </section>
 
       {/* Data & Attribution */}
-      <section className="flex flex-col justify-between gap-4 rounded-2xl border border-[var(--border-hairline)] bg-white p-6 sm:flex-row sm:items-center">
+      <section className="flex flex-col justify-between gap-4 rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-6 sm:flex-row sm:items-center">
         <div className="text-xs text-[var(--text-secondary)]">
           <p className="font-semibold text-[var(--text-primary)]">Attribution &amp; License</p>
           <p className="mt-0.5">
@@ -273,7 +273,7 @@ export function SettingsView({
         <button
           type="button"
           onClick={onClearHistory}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-[var(--danger-soft)] px-3.5 py-2 text-xs font-medium text-[var(--danger-primary)] hover:bg-red-100 whitespace-nowrap shrink-0 cursor-pointer"
+          className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--danger-border)] bg-[var(--danger-soft)] px-3.5 py-2 text-xs font-medium text-[var(--danger-primary)] hover:bg-[#3f2027] whitespace-nowrap shrink-0 cursor-pointer"
         >
           <Trash2 className="h-3.5 w-3.5" />
           <span>Clear History</span>
@@ -307,12 +307,12 @@ function ToggleRow({ id, title, description, checked, onChange }: ToggleRowProps
         aria-checked={checked}
         onClick={() => onChange(!checked)}
         className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
-          checked ? 'bg-[var(--accent-primary)]' : 'bg-slate-300'
+          checked ? 'bg-[var(--accent-primary)]' : 'bg-[var(--border-strong)]'
         }`}
       >
         <span
-          className={`inline-block h-4 w-4 rounded-full bg-white transition-transform ${
-            checked ? 'translate-x-6' : 'translate-x-1'
+          className={`inline-block h-4 w-4 rounded-full transition-transform ${
+            checked ? 'translate-x-6 bg-[var(--accent-on-primary)]' : 'translate-x-1 bg-[var(--text-secondary)]'
           }`}
         />
       </button>

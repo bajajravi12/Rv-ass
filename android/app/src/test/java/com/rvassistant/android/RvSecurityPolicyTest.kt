@@ -114,28 +114,29 @@ class RvSecurityPolicyTest {
     }
 
     @Test
-    fun matchesOnlyRvWakeWordStrictly() {
-        val exact = RvSecurityPolicy.matchWakeWord("Only Rv YouTube kholo", "Only Rv", 0.7f)
+    fun matchesViniWakeWordStrictly() {
+        val exact = RvSecurityPolicy.matchWakeWord("Vini YouTube kholo", "Vini", 0.7f)
         assertTrue(exact.matched)
         assertEquals("youtube kholo", exact.remainder)
 
-        val spaced = RvSecurityPolicy.matchWakeWord("only r v battery kitni hai", "Only Rv", 0.7f)
-        assertTrue(spaced.matched)
-        assertEquals("battery kitni hai", spaced.remainder)
+        val spelling = RvSecurityPolicy.matchWakeWord("Vinny battery kitni hai", "Vini", 0.7f)
+        assertTrue(spelling.matched)
+        assertEquals("battery kitni hai", spelling.remainder)
 
-        val hi = RvSecurityPolicy.matchWakeWord("ओनली आरवी टॉर्च ऑन करो", "Only Rv", 0.7f)
+        val hi = RvSecurityPolicy.matchWakeWord("विनी टॉर्च ऑन करो", "Vini", 0.7f)
         assertTrue(hi.matched)
         assertEquals("टॉर्च ऑन करो", hi.remainder)
 
-        val phonetic = RvSecurityPolicy.matchWakeWord("only are we", "Only Rv", 0.75f)
+        val phonetic = RvSecurityPolicy.matchWakeWord("we knee", "Vini", 0.75f)
         assertTrue(phonetic.matched)
 
-        // Strictness checks: legacy phrases & bare words must NOT trigger
-        assertFalse(RvSecurityPolicy.matchWakeWord("Hello RV YouTube kholo", "Only Rv", 0.7f).matched)
-        assertFalse(RvSecurityPolicy.matchWakeWord("RV YouTube kholo", "Only Rv", 0.7f).matched)
-        assertFalse(RvSecurityPolicy.matchWakeWord("service is running fine", "Only Rv", 0.7f).matched)
-        assertFalse(RvSecurityPolicy.matchWakeWord("only you can do it", "Only Rv", 0.7f).matched)
-        assertFalse(RvSecurityPolicy.matchWakeWord("What time is it", "Only Rv", 0.5f).matched)
+        // Strictness checks: legacy phrases & unrelated sentences must NOT trigger
+        assertFalse(RvSecurityPolicy.matchWakeWord("Rv YouTube kholo", "Vini", 0.7f).matched)
+        assertFalse(RvSecurityPolicy.matchWakeWord("Only Rv YouTube kholo", "Vini", 0.7f).matched)
+        assertFalse(RvSecurityPolicy.matchWakeWord("Hello RV YouTube kholo", "Vini", 0.7f).matched)
+        assertFalse(RvSecurityPolicy.matchWakeWord("service is running fine", "Vini", 0.7f).matched)
+        assertFalse(RvSecurityPolicy.matchWakeWord("only you can do it", "Vini", 0.7f).matched)
+        assertFalse(RvSecurityPolicy.matchWakeWord("What time is it", "Vini", 0.5f).matched)
     }
 
     @Test

@@ -124,14 +124,14 @@ data class AssistantSettings(
     val customDirectModelId: String = "",
     val language: VoiceLanguage = VoiceLanguage.HINGLISH,
     val speechRate: Float = 1.0f,
-    val wakeWordPhrase: String = "Only Rv",
+    val wakeWordPhrase: String = "Vini",
     val wakeWordSensitivity: Float = 0.7f,
     val wakeWordEnabled: Boolean = false,
     val autoSpeak: Boolean = true,
     val continuousMode: Boolean = false,
     val allowScreenRead: Boolean = false,
     val allowAccessibilityControl: Boolean = true,
-    val confirmMessages: Boolean = true
+    val confirmMessages: Boolean = false
 ) {
     fun effectiveModelId(): String =
         if (connectionMode == ConnectionMode.DIRECT_KEY && customDirectModelId.isNotBlank()) {
@@ -177,7 +177,7 @@ data class ActionOutcome(
 
 object AarviPersona {
     const val NAME = "AARVI"
-    const val DEFAULT_WAKE_PHRASE = "Only Rv"
+    const val DEFAULT_WAKE_PHRASE = "Vini"
     const val WAKE_REPLY = "Haan Boss!"
     const val UNDERSTOOD_REPLY = "Okay Boss!"
     const val DONE_REPLY = "Ho gaya Boss!"

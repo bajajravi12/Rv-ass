@@ -20,16 +20,17 @@ import kotlin.math.sqrt
  * over the network.
  *
  * Acoustic honesty note: vosk-model-small-en-in-0.4 is an Indian-English vocabulary model.
- * The custom phrase "Only Rv" is matched via phonetic grammar variants ("only rv", "only r v",
- * "only are we", "only our we", "only arvi"). For production-grade custom hotword accuracy,
- * replace this with a dedicated custom KWS model (Sherpa-ONNX / openWakeWord) — see android/README.md.
+ * The custom phrase "Vini" is matched via phonetic grammar variants ("vini", "vinny",
+ * "vinnie", "veeni", "wini", "winnie", "binny", "we knee"). Because vosk-model-small-en-in-0.4
+ * is a general model, noisy rooms may still cause occasional false wakes — tune sensitivity in
+ * Settings or replace with a custom KWS model (Sherpa-ONNX / openWakeWord) — see android/README.md.
  */
 class VoskWakeWordEngine private constructor(
     private val model: Model,
     private val wakeRecognizer: Recognizer
 ) : OfflineWakeWordEngine {
 
-    override val name: String = "Vosk Offline (en-IN · Only Rv)"
+    override val name: String = "Vosk Offline (en-IN · Vini)"
 
     @Volatile
     private var lastTriggerMs: Long = 0L
@@ -44,20 +45,15 @@ class VoskWakeWordEngine private constructor(
     var onDebugHearing: ((rmsPercent: Int, heardText: String) -> Unit)? = null
 
     private var lastDebugEmitMs: Long = 0L
-    private val cooldownMs = 2400L
+    private val cooldownMs = 1800L
 
-    private val strictWakeMatches = setOf(
-        "only rv",
-        "only r v",
-        "only arvi"
-    )
-
-    private val relaxedWakeMatches = setOf(
-        "only are we",
-        "only our we",
-        "only r b",
-        "only rbi"
-    )
+    // Low-power VAD + circular pre-roll buffer (4 x 40ms = 160ms lookback so "V-" of "Vini" is never clipped)
+    private val preRollSlots = Array(PRE_ROLL_CHUNKS) { ShortArray(EXPECTED_CHUNK_SIZE) }
+    private val preRollLengths = IntArray(PRE_ROLL_CHUNKS)
+    private var preRollWriteIdx = 0
+    private var preRollCount = 0
+    private var vadActive = false
+    private var vadHangRemaining = 0
 
     fun suppressFor(durationMs: Long) {
         val target = System.currentTimeMillis() + durationMs.coerceAtLeast(0L)
@@ -78,22 +74,66 @@ class VoskWakeWordEngine private constructor(
         return (rms * 420.0).toInt().coerceIn(0, 100)
     }
 
+    private fun pushPreRoll(pcm16: ShortArray, count: Int) {
+        val copyLen = count.coerceAtMost(EXPECTED_CHUNK_SIZE)
+        if (copyLen <= 0) return
+        System.arraycopy(pcm16, 0, preRollSlots[preRollWriteIdx], 0, copyLen)
+        preRollLengths[preRollWriteIdx] = copyLen
+        preRollWriteIdx = (preRollWriteIdx + 1) % PRE_ROLL_CHUNKS
+        if (preRollCount < PRE_ROLL_CHUNKS) preRollCount++
+    }
+
+    private fun flushPreRollIntoRecognizer() {
+        if (preRollCount <= 0) return
+        val startIdx = (preRollWriteIdx - preRollCount + PRE_ROLL_CHUNKS) % PRE_ROLL_CHUNKS
+        for (offset in 0 until preRollCount) {
+            val slot = (startIdx + offset) % PRE_ROLL_CHUNKS
+            val len = preRollLengths[slot]
+            if (len > 0) {
+                runCatching { wakeRecognizer.acceptWaveForm(preRollSlots[slot], len) }
+            }
+        }
+        preRollCount = 0
+        preRollWriteIdx = 0
+    }
+
     override fun processFrame(pcm16: ShortArray, readCount: Int): Boolean {
         val now = System.currentTimeMillis()
-        val rmsPct = computeRmsPercent(pcm16, readCount)
-
         if (now < suppressUntilMs || now - lastTriggerMs < cooldownMs) {
             return false
         }
 
+        val rmsPct = computeRmsPercent(pcm16, readCount)
         // Minimum ambient energy gate tuned by sensitivity (higher sensitivity = lower floor)
         val minRmsFloor = ((1.0f - sensitivity.coerceIn(0.4f, 0.95f)) * 18f).toInt().coerceIn(1, 12)
-        if (rmsPct < minRmsFloor) {
-            if (now - lastDebugEmitMs >= 1200L) {
-                lastDebugEmitMs = now
-                onDebugHearing?.invoke(rmsPct, "")
+        val hasVoice = rmsPct >= minRmsFloor
+
+        if (!vadActive) {
+            if (!hasVoice) {
+                // Ultra-low-power silence path: store tiny pre-roll chunk and skip Vosk decoding
+                pushPreRoll(pcm16, readCount)
+                if (now - lastDebugEmitMs >= 2000L) {
+                    lastDebugEmitMs = now
+                    onDebugHearing?.invoke(rmsPct, "")
+                }
+                return false
             }
-            return false
+            // Speech onset: flush pre-roll first so initial "V-" consonant isn't cut off
+            vadActive = true
+            vadHangRemaining = VAD_HANG_CHUNKS
+            flushPreRollIntoRecognizer()
+        } else {
+            if (hasVoice) {
+                vadHangRemaining = VAD_HANG_CHUNKS
+            } else {
+                vadHangRemaining--
+                if (vadHangRemaining <= 0) {
+                    vadActive = false
+                    runCatching { wakeRecognizer.reset() }
+                    pushPreRoll(pcm16, readCount)
+                    return false
+                }
+            }
         }
 
         val detectedText = try {
@@ -106,28 +146,16 @@ class VoskWakeWordEngine private constructor(
         }
 
         val cleanHeard = if (detectedText == "[unk]") "" else detectedText
-        if (now - lastDebugEmitMs >= 900L) {
+        if (cleanHeard.isNotEmpty() && now - lastDebugEmitMs >= 1200L) {
             lastDebugEmitMs = now
             onDebugHearing?.invoke(rmsPct, cleanHeard)
         }
 
         if (cleanHeard.isEmpty()) return false
 
-        val activePhrases = if (sensitivity >= 0.65f) {
-            strictWakeMatches + relaxedWakeMatches
-        } else {
-            strictWakeMatches
-        }
-
-        val matched = activePhrases.any { phrase ->
-            cleanHeard == phrase ||
-                cleanHeard.startsWith("$phrase ") ||
-                cleanHeard.endsWith(" $phrase") ||
-                cleanHeard.contains(" $phrase ")
-        }
-        if (matched) {
+        if (matchesWakePhrase(cleanHeard, sensitivity)) {
             lastTriggerMs = now
-            runCatching { wakeRecognizer.reset() }
+            resetState()
             return true
         }
         return false
@@ -142,6 +170,10 @@ class VoskWakeWordEngine private constructor(
     }.getOrNull()
 
     fun resetState() {
+        vadActive = false
+        vadHangRemaining = 0
+        preRollCount = 0
+        preRollWriteIdx = 0
         runCatching { wakeRecognizer.reset() }
     }
 
@@ -156,16 +188,55 @@ class VoskWakeWordEngine private constructor(
         private const val MODEL_ZIP_URL =
             "https://alphacephei.com/vosk/models/vosk-model-small-en-in-0.4.zip"
         private const val SAMPLE_RATE = 16000.0f
+        internal const val EXPECTED_CHUNK_SIZE = 640 // 40ms @ 16kHz
+        internal const val PRE_ROLL_CHUNKS = 4       // 160ms lookback ring buffer
+        internal const val VAD_HANG_CHUNKS = 8       // 320ms hang time after speech ends
 
-        // Strict phonetic grammar strictly for "Only Rv" inside Vosk en-IN vocabulary
+        private val strictWakeMatches = setOf(
+            "vini",
+            "vinny",
+            "vinnie",
+            "veeni",
+            "wini",
+            "winnie"
+        )
+
+        private val relaxedWakeMatches = setOf(
+            "veeny",
+            "veni",
+            "bini",
+            "binny",
+            "we knee"
+        )
+
+        internal fun matchesWakePhrase(cleanHeard: String, sensitivity: Float): Boolean {
+            if (cleanHeard.isBlank()) return false
+            val activePhrases = if (sensitivity >= 0.65f) {
+                strictWakeMatches + relaxedWakeMatches
+            } else {
+                strictWakeMatches
+            }
+            return activePhrases.any { phrase ->
+                cleanHeard == phrase ||
+                    cleanHeard.startsWith("$phrase ") ||
+                    cleanHeard.endsWith(" $phrase") ||
+                    cleanHeard.contains(" $phrase ")
+            }
+        }
+
+        // Phonetic grammar strictly for "Vini" inside Vosk en-IN vocabulary
         private val GRAMMAR_PHRASES = listOf(
-            "only rv",
-            "only r v",
-            "only are we",
-            "only our we",
-            "only r b",
-            "only rbi",
-            "only arvi",
+            "vini",
+            "vinny",
+            "vinnie",
+            "veeni",
+            "wini",
+            "winnie",
+            "veeny",
+            "veni",
+            "bini",
+            "binny",
+            "we knee",
             "[unk]"
         )
 
@@ -213,7 +284,7 @@ class VoskWakeWordEngine private constructor(
                 val targetDir = ensureModelReady(context, forceRedownload = false, onProgress = onProgress)
                     .getOrThrow()
 
-                onProgress("Starting offline wake engine (Only Rv)...")
+                onProgress("Starting offline wake engine (Vini)...")
                 val model = Model(targetDir.absolutePath)
                 val grammar = JSONArray(GRAMMAR_PHRASES).toString()
                 val recognizer = runCatching {

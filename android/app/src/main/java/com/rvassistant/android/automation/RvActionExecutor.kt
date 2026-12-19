@@ -1,5 +1,6 @@
 package com.rvassistant.android.automation
 
+import android.app.KeyguardManager
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
@@ -54,6 +55,13 @@ class RvActionExecutor(
                 val caps = cm.getNetworkCapabilities(network) ?: return@runCatching false
                 caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
                     caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+            }.getOrDefault(false)
+        }
+
+        fun isDeviceLocked(context: Context): Boolean {
+            return runCatching {
+                val km = context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+                km?.isKeyguardLocked == true
             }.getOrDefault(false)
         }
     }
@@ -233,43 +241,53 @@ class RvActionExecutor(
             "prepare_message" -> {
                 val recipient = call.args["recipient"]?.toString()?.trim().orEmpty()
                 val message = call.args["message"]?.toString()?.trim().orEmpty()
-                ActionOutcome(
-                    ok = true,
-                    status = ActionStatus.AWAITING_CONFIRMATION,
-                    summary = "Draft prepared for $recipient. Waiting for explicit approval before opening WhatsApp.",
-                    speechText = "Boss, $recipient ke liye message ready hai. Approve karne par WhatsApp draft khul jayega.",
-                    requiresConfirmation = PendingMessageConfirmation(
-                        id = call.id,
-                        recipient = recipient,
-                        message = message,
-                        prompt = "Open WhatsApp draft to $recipient with message:\n\"$message\"?\n\nYou will still tap Send inside WhatsApp.",
-                        kind = "message"
-                    )
+                val confirmation = PendingMessageConfirmation(
+                    id = call.id,
+                    recipient = recipient,
+                    message = message,
+                    prompt = "Open WhatsApp draft to $recipient with message:\n\"$message\"?\n\nYou will still tap Send inside WhatsApp.",
+                    kind = "message"
                 )
+                if (!settings.confirmMessages) {
+                    launchApprovedMessageDraft(confirmation)
+                } else {
+                    ActionOutcome(
+                        ok = true,
+                        status = ActionStatus.AWAITING_CONFIRMATION,
+                        summary = "Draft prepared for $recipient. Waiting for explicit approval before opening WhatsApp.",
+                        speechText = "Boss, $recipient ke liye message ready hai. Approve karne par WhatsApp draft khul jayega.",
+                        requiresConfirmation = confirmation
+                    )
+                }
             }
 
             "prepare_call" -> {
                 val recipient = call.args["recipient"]?.toString()?.trim().orEmpty()
                 val phone = call.args["phone"]?.toString()?.filter { it.isDigit() || it == '+' }.orEmpty()
                 val label = recipient.ifBlank { phone }
-                ActionOutcome(
-                    ok = true,
-                    status = ActionStatus.AWAITING_CONFIRMATION,
-                    summary = "Call dialer draft prepared for $label. Waiting for Boss confirmation.",
-                    speechText = "Boss, $label ko call lagane ke liye dialer kholne ki permission do.",
-                    requiresConfirmation = PendingMessageConfirmation(
-                        id = call.id,
-                        recipient = label,
-                        message = phone,
-                        prompt = if (phone.isNotBlank()) {
-                            "Open Phone dialer for $label ($phone)?\n\nYou will tap the Call button yourself."
-                        } else {
-                            "Open Phone dialer to search and call $label?"
-                        },
-                        targetApp = "phone",
-                        kind = "call"
-                    )
+                val confirmation = PendingMessageConfirmation(
+                    id = call.id,
+                    recipient = label,
+                    message = phone,
+                    prompt = if (phone.isNotBlank()) {
+                        "Open Phone dialer for $label ($phone)?\n\nYou will tap the Call button yourself."
+                    } else {
+                        "Open Phone dialer to search and call $label?"
+                    },
+                    targetApp = "phone",
+                    kind = "call"
                 )
+                if (!settings.confirmMessages) {
+                    launchApprovedMessageDraft(confirmation)
+                } else {
+                    ActionOutcome(
+                        ok = true,
+                        status = ActionStatus.AWAITING_CONFIRMATION,
+                        summary = "Call dialer draft prepared for $label. Waiting for Boss confirmation.",
+                        speechText = "Boss, $label ko call lagane ke liye dialer kholne ki permission do.",
+                        requiresConfirmation = confirmation
+                    )
+                }
             }
 
             "toggle_flashlight" -> {
@@ -314,10 +332,11 @@ class RvActionExecutor(
     }
 
     /**
-     * Opens a pre-filled WhatsApp/Share draft OR Phone dialer ONLY after explicit user approval.
-     * Never silently sends a message or places a call.
+     * Opens a pre-filled WhatsApp/Share draft OR Phone dialer directly (or after approval if
+     * settings.confirmMessages is enabled). Never silently sends a message or places a call.
      */
     fun launchApprovedMessageDraft(confirmation: PendingMessageConfirmation): ActionOutcome {
+        val locked = isDeviceLocked(context)
         if (confirmation.kind == "call") {
             val uri = if (confirmation.message.isNotBlank()) {
                 Uri.parse("tel:${confirmation.message}")
@@ -336,8 +355,16 @@ class RvActionExecutor(
                 ActionOutcome(
                     ok = true,
                     status = ActionStatus.EXECUTED,
-                    summary = "Opened Phone dialer for ${confirmation.recipient}. Tap Call to dial.",
-                    speechText = "Ho gaya Boss! Dialer khol diya hai."
+                    summary = if (locked) {
+                        "Dialer queued for ${confirmation.recipient} — unlock phone to dial."
+                    } else {
+                        "Opened Phone dialer for ${confirmation.recipient}. Tap Call to dial."
+                    },
+                    speechText = if (locked) {
+                        "Boss, screen locked hai. Dialer kholne ke liye phone unlock karo."
+                    } else {
+                        "Ho gaya Boss! Dialer khol diya hai."
+                    }
                 )
             }.getOrElse {
                 ActionOutcome(false, ActionStatus.FAILED, "Could not open Phone dialer.")
@@ -354,8 +381,16 @@ class RvActionExecutor(
             ActionOutcome(
                 ok = true,
                 status = ActionStatus.EXECUTED,
-                summary = "Opened draft in WhatsApp for ${confirmation.recipient}. Tap Send inside WhatsApp to deliver.",
-                speechText = "Ho gaya Boss! WhatsApp draft khol diya hai.",
+                summary = if (locked) {
+                    "WhatsApp draft queued for ${confirmation.recipient} — unlock phone to send."
+                } else {
+                    "Opened draft in WhatsApp for ${confirmation.recipient}. Tap Send inside WhatsApp to deliver."
+                },
+                speechText = if (locked) {
+                    "Boss, screen locked hai. WhatsApp draft ke liye phone unlock karo."
+                } else {
+                    "Ho gaya Boss! WhatsApp draft khol diya hai."
+                },
                 externalUrl = waUrl
             )
         } catch (_: ActivityNotFoundException) {
@@ -411,13 +446,22 @@ class RvActionExecutor(
         }
 
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val locked = isDeviceLocked(context)
         return try {
             context.startActivity(intent)
             ActionOutcome(
                 ok = true,
                 status = ActionStatus.EXECUTED,
-                summary = "Launched ${entry.label} on this device.",
-                speechText = "${entry.label} khol diya hai."
+                summary = if (locked) {
+                    "Requested ${entry.label} — unlock phone to open it."
+                } else {
+                    "Launched ${entry.label} on this device."
+                },
+                speechText = if (locked) {
+                    "Boss, screen locked hai. ${entry.label} kholne ke liye phone unlock karo."
+                } else {
+                    "${entry.label} khol diya hai."
+                }
             )
         } catch (e: Exception) {
             ActionOutcome(

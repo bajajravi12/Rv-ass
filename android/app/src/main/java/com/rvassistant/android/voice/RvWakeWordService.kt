@@ -22,6 +22,8 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
+import android.os.Process
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
@@ -67,7 +69,7 @@ interface OfflineWakeWordEngine {
 }
 
 /**
- * Silent always-on Foreground Microphone Service for AARVI's exact wake phrase "Only Rv".
+ * Silent always-on Foreground Microphone Service for AARVI's wake phrase "Vini".
  * - Uses AudioRecord + Vosk offline keyword spotting (zero SpeechRecognizer loop, zero idle chime).
  * - Explicit AssistantState machine: STANDBY -> WAKE_DETECTED -> LISTENING -> PROCESSING -> SPEAKING -> STANDBY/ERROR.
  * - Captures commands offline via Vosk open-vocabulary Recognizer when offline or in OFFLINE_ONLY mode.
@@ -77,7 +79,7 @@ interface OfflineWakeWordEngine {
 class RvWakeWordService : Service(), TextToSpeech.OnInitListener {
 
     companion object {
-        const val CHANNEL_ID = "rv_wake_word_channel"
+        const val CHANNEL_ID = "rv_wake_standby_min_v2"
         const val POPUP_CHANNEL_ID = "rv_wake_popup_channel"
         const val NOTIFICATION_ID = 4101
         const val POPUP_NOTIFICATION_ID = 4102
@@ -90,8 +92,8 @@ class RvWakeWordService : Service(), TextToSpeech.OnInitListener {
         const val EXTRA_WAKE_REMAINDER = "extra_wake_remainder"
 
         private const val SAMPLE_RATE = 16000
-        private const val FRAME_SIZE = 1600 // 100ms frame @ 16kHz
-        private const val TTS_TAIL_GUARD_MS = 600L
+        private const val FRAME_SIZE = 640 // 40ms low-chunk hotword frame @ 16kHz
+        private const val TTS_TAIL_GUARD_MS = 500L
 
         private val _isRunning = MutableStateFlow(false)
         val isRunning: StateFlow<Boolean> = _isRunning.asStateFlow()
@@ -141,6 +143,8 @@ class RvWakeWordService : Service(), TextToSpeech.OnInitListener {
     private var overlay: RvAssistantOverlay? = null
     private var audioManager: AudioManager? = null
     private var focusRequest: AudioFocusRequest? = null
+    private var commandWakeLock: PowerManager.WakeLock? = null
+    private var screenWakeLock: PowerManager.WakeLock? = null
 
     private lateinit var settingsRepo: SettingsRepository
     private lateinit var keyStore: SecureKeyStore
@@ -245,13 +249,13 @@ class RvWakeWordService : Service(), TextToSpeech.OnInitListener {
         ) == PackageManager.PERMISSION_GRANTED
         if (!micGranted) {
             _assistantState.value = AssistantState.ERROR
-            _engineStatus.value = "Microphone permission required for \"Only Rv\""
+            _engineStatus.value = "Microphone permission required for \"Vini\""
             stopSelf()
             return START_NOT_STICKY
         }
 
         ensureChannels()
-        val initialStatus = "Starting offline wake engine (Only Rv)..."
+        val initialStatus = "Starting low-power \"Vini\"..."
         _engineStatus.value = initialStatus
         _assistantState.value = AssistantState.STANDBY
         startForegroundSafely(buildForegroundNotification(initialStatus))
@@ -346,17 +350,16 @@ class RvWakeWordService : Service(), TextToSpeech.OnInitListener {
 
             loaded.onSuccess { voskEngine ->
                 voskEngine.sensitivity = wakeSensitivity
-                voskEngine.onDebugHearing = { rmsPct, heard ->
-                    if (running.get() && !paused.get() && !handlingCommand.get()) {
-                        val heardLabel = if (heard.isNotBlank()) " · Heard: \"$heard\"" else ""
-                        _engineStatus.value = "Mic OK (${rmsPct}%)$heardLabel"
+                voskEngine.onDebugHearing = { _, heard ->
+                    if (running.get() && !paused.get() && !handlingCommand.get() && heard.isNotBlank()) {
+                        _engineStatus.value = "Standby · \"Vini\" ready (heard: \"$heard\")"
                     }
                 }
                 activeEngine = voskEngine
                 ownedEngine = true
                 _modelStatus.value = VoskWakeWordEngine.inspectModelStatus(applicationContext)
                 _assistantState.value = AssistantState.STANDBY
-                val msg = "Offline wake active — say \"Only Rv\""
+                val msg = "Low-power \"Vini\" ready"
                 _engineStatus.value = msg
                 updateForegroundNotification(msg)
                 if (!paused.get() && !audioFocusLost.get() && !handlingCommand.get()) {
@@ -381,7 +384,7 @@ class RvWakeWordService : Service(), TextToSpeech.OnInitListener {
             SAMPLE_RATE,
             AudioFormat.CHANNEL_IN_MONO,
             AudioFormat.ENCODING_PCM_16BIT
-        ).coerceAtLeast(FRAME_SIZE * 4)
+        ).coerceAtLeast(FRAME_SIZE * 6)
 
         val audioRecord = runCatching {
             AudioRecord(
@@ -416,11 +419,12 @@ class RvWakeWordService : Service(), TextToSpeech.OnInitListener {
         }
 
         _assistantState.value = AssistantState.STANDBY
-        val readyMsg = "Offline wake active — say \"Only Rv\""
+        val readyMsg = "Low-power \"Vini\" ready"
         _engineStatus.value = readyMsg
         updateForegroundNotification(readyMsg)
 
         worker = Thread {
+            runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_MORE_FAVORABLE) }
             val frame = ShortArray(FRAME_SIZE)
             while (running.get() && !paused.get() && !audioFocusLost.get() && !handlingCommand.get() && !Thread.currentThread().isInterrupted) {
                 val read = audioRecord.read(frame, 0, frame.size)
@@ -479,16 +483,22 @@ class RvWakeWordService : Service(), TextToSpeech.OnInitListener {
                 .putExtra(EXTRA_WAKE_REMAINDER, "")
         )
 
+        val isLocked = RvActionExecutor.isDeviceLocked(applicationContext)
+        acquireTurnWakeLocks(wakeScreen = isLocked)
+
         val ov = overlay
-        val usingOverlay = ov?.canShow() == true
-        if (usingOverlay) {
+        val usingOverlay = !isLocked && ov?.canShow() == true
+        if (isLocked) {
+            showHeadsUpPopupNotification(AarviPersona.WAKE_REPLY, useFullScreenIntent = true)
+            openMainActivity()
+        } else if (usingOverlay) {
             ov?.show(
                 title = "${AarviPersona.NAME} · Ready",
                 message = AarviPersona.WAKE_REPLY,
                 isActiveListening = true
             )
         } else {
-            showHeadsUpPopupNotification(AarviPersona.WAKE_REPLY)
+            showHeadsUpPopupNotification(AarviPersona.WAKE_REPLY, useFullScreenIntent = false)
         }
 
         serviceScope.launch {
@@ -827,6 +837,7 @@ class RvWakeWordService : Service(), TextToSpeech.OnInitListener {
     private fun resumeStandbyAfterDelay(delayMs: Long) {
         mainHandler.postDelayed({
             abandonCommandAudioFocus()
+            releaseTurnWakeLocks()
             handlingCommand.set(false)
             if (running.get() && !paused.get() && !audioFocusLost.get()) {
                 val eng = activeEngine
@@ -900,6 +911,7 @@ class RvWakeWordService : Service(), TextToSpeech.OnInitListener {
         _assistantState.value = AssistantState.STANDBY
         _engineStatus.value = "Wake word stopped"
         abandonCommandAudioFocus()
+        releaseTurnWakeLocks()
         stopOfflineAudioLoop()
         overlay?.hide()
         mainHandler.post {
@@ -915,6 +927,43 @@ class RvWakeWordService : Service(), TextToSpeech.OnInitListener {
         stopSelf()
     }
 
+    private fun acquireTurnWakeLocks(wakeScreen: Boolean) {
+        val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return
+        runCatching {
+            if (commandWakeLock == null) {
+                commandWakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "RVAssistant:CmdCpuLock").apply {
+                    setReferenceCounted(false)
+                }
+            }
+            commandWakeLock?.acquire(15_000L)
+        }
+        if (wakeScreen) {
+            runCatching {
+                @Suppress("DEPRECATION")
+                if (screenWakeLock == null) {
+                    screenWakeLock = pm.newWakeLock(
+                        PowerManager.SCREEN_DIM_WAKE_LOCK or
+                            PowerManager.ACQUIRE_CAUSES_WAKEUP or
+                            PowerManager.ON_AFTER_RELEASE,
+                        "RVAssistant:WakeScreenLock"
+                    ).apply {
+                        setReferenceCounted(false)
+                    }
+                }
+                screenWakeLock?.acquire(10_000L)
+            }
+        }
+    }
+
+    private fun releaseTurnWakeLocks() {
+        runCatching {
+            if (commandWakeLock?.isHeld == true) commandWakeLock?.release()
+        }
+        runCatching {
+            if (screenWakeLock?.isHeld == true) screenWakeLock?.release()
+        }
+    }
+
     override fun onDestroy() {
         stopServiceAndCleanup()
         runCatching { tts?.shutdown() }
@@ -926,9 +975,15 @@ class RvWakeWordService : Service(), TextToSpeech.OnInitListener {
         val mgr = getSystemService(NotificationManager::class.java)
         val fgChannel = NotificationChannel(
             CHANNEL_ID,
-            "RV Assistant (AARVI) Background Standby",
-            NotificationManager.IMPORTANCE_LOW
-        )
+            "Vini Hotword (Quiet Standby)",
+            NotificationManager.IMPORTANCE_MIN
+        ).apply {
+            setShowBadge(false)
+            enableLights(false)
+            enableVibration(false)
+            setSound(null, null)
+            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+        }
         val popupChannel = NotificationChannel(
             POPUP_CHANNEL_ID,
             "RV Assistant (AARVI) Wake Popup",
@@ -959,17 +1014,22 @@ class RvWakeWordService : Service(), TextToSpeech.OnInitListener {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("RV Assistant · AARVI")
+            .setContentTitle("AARVI · Vini")
             .setContentText(text)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+            .setPriority(NotificationCompat.PRIORITY_MIN)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setSilent(true)
+            .setShowWhen(false)
+            .setOnlyAlertOnce(true)
             .setContentIntent(openPending)
             .setOngoing(true)
             .addAction(0, "Stop", stopPending)
             .build()
     }
 
-    private fun showHeadsUpPopupNotification(text: String) {
+    private fun showHeadsUpPopupNotification(text: String, useFullScreenIntent: Boolean = false) {
         val mgr = getSystemService(NotificationManager::class.java)
         val openPending = PendingIntent.getActivity(
             this,
@@ -977,15 +1037,18 @@ class RvWakeWordService : Service(), TextToSpeech.OnInitListener {
             Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        val notif = NotificationCompat.Builder(this, POPUP_CHANNEL_ID)
+        val builder = NotificationCompat.Builder(this, POPUP_CHANNEL_ID)
             .setContentTitle("RV Assistant · AARVI")
             .setContentText(text)
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_CALL)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setAutoCancel(true)
             .setContentIntent(openPending)
-            .build()
-        runCatching { mgr.notify(POPUP_NOTIFICATION_ID, notif) }
+        if (useFullScreenIntent) {
+            builder.setFullScreenIntent(openPending, true)
+        }
+        runCatching { mgr.notify(POPUP_NOTIFICATION_ID, builder.build()) }
     }
 }

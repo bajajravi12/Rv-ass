@@ -156,7 +156,7 @@ fun SettingsScreen(
                         Text(if (downloadingModel) "Preparing Offline Model..." else "Download / Verify Offline Model", fontSize = 12.sp)
                     }
                     Text(
-                        "Acoustic note: Vosk en-IN approximates \"Only Rv\" via phonetic grammar. See android/README.md to replace with a custom Sherpa-ONNX / openWakeWord model.",
+                        "Acoustic note: Vosk en-IN approximates \"Rv\" via phonetic grammar. Because \"Rv\" is short, lower sensitivity if you notice false triggers. See android/README.md for custom Sherpa-ONNX / openWakeWord models.",
                         fontSize = 11.sp,
                         color = RvColors.TextMuted
                     )
@@ -281,7 +281,7 @@ fun SettingsScreen(
                                                 apiKeyNotice = "Key #${slot + 1} removed."
                                             },
                                             shape = RoundedCornerShape(8.dp),
-                                            border = BorderStroke(1.dp, Color(0xFFFCA5A5)),
+                                            border = BorderStroke(1.dp, RvColors.DangerBorder),
                                             colors = ButtonDefaults.outlinedButtonColors(
                                                 containerColor = RvColors.DangerSoft,
                                                 contentColor = RvColors.DangerPrimary
@@ -308,11 +308,14 @@ fun SettingsScreen(
                             },
                             enabled = !testingBackend,
                             shape = RoundedCornerShape(8.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = RvColors.AccentPrimary),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = RvColors.AccentPrimary,
+                                contentColor = RvColors.AccentOnPrimary
+                            ),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             if (testingBackend) {
-                                CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = Color.White)
+                                CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = RvColors.AccentOnPrimary)
                                 Spacer(Modifier.width(6.dp))
                             }
                             Text(if (testingBackend) "Testing Keys & Models..." else "Test Saved Keys (Auto-Fallback)", fontSize = 12.sp)
@@ -349,10 +352,13 @@ fun SettingsScreen(
                                 },
                                 enabled = !testingBackend,
                                 shape = RoundedCornerShape(8.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = RvColors.AccentPrimary)
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = RvColors.AccentPrimary,
+                                    contentColor = RvColors.AccentOnPrimary
+                                )
                             ) {
                                 if (testingBackend) {
-                                    CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = Color.White)
+                                    CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = RvColors.AccentOnPrimary)
                                     Spacer(Modifier.width(6.dp))
                                 }
                                 Text(if (testingBackend) "Testing..." else "Test Connection", fontSize = 12.sp)
@@ -489,7 +495,7 @@ fun SettingsScreen(
                     OutlinedTextField(
                         value = wakeDraft,
                         onValueChange = { wakeDraft = it },
-                        label = { Text("Wake Phrase (Default: Only Rv)") },
+                        label = { Text("Wake Phrase (Default: Vini)") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -538,8 +544,8 @@ fun SettingsScreen(
                         onChange = { v -> onUpdate { it.copy(allowAccessibilityControl = v) } }
                     )
                     ToggleSetting(
-                        title = "Require confirmation for messages",
-                        desc = "Always show final draft before opening WhatsApp or Share sheet.",
+                        title = "Ask before opening call/message drafts",
+                        desc = "Off by default so commands open WhatsApp drafts and dialer directly. Turn on to approve first.",
                         checked = settings.confirmMessages,
                         onChange = { v -> onUpdate { it.copy(confirmMessages = v) } }
                     )
@@ -563,7 +569,7 @@ fun SettingsScreen(
                     OutlinedButton(
                         onClick = onClearHistory,
                         shape = RoundedCornerShape(8.dp),
-                        border = BorderStroke(1.dp, Color(0xFFFCA5A5)),
+                        border = BorderStroke(1.dp, RvColors.DangerBorder),
                         colors = ButtonDefaults.outlinedButtonColors(
                             containerColor = RvColors.DangerSoft,
                             contentColor = RvColors.DangerPrimary

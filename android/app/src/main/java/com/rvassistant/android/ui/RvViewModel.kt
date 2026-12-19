@@ -75,7 +75,7 @@ class RvViewModel(application: Application) : AndroidViewModel(application) {
             ConversationEntry(
                 id = "welcome-1",
                 role = "assistant",
-                text = "Haan Boss! Main AARVI hoon. \"Only Rv\" bolo ya mic tap karke Hindi, Hinglish ya English mein command do.",
+                text = "Haan Boss! Main AARVI hoon. \"Rv\" bolo ya mic tap karke Hindi, Hinglish ya English mein command do.",
                 timestamp = nowLabel()
             )
         )

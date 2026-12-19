@@ -29,10 +29,11 @@ fun VoiceBarsVisualizer(
     modifier: Modifier = Modifier
 ) {
     val barColor = when (mode) {
-        "listening" -> RvColors.DangerPrimary
-        "speaking", "thinking" -> RvColors.AccentPrimary
-        "wake_standby" -> RvColors.SuccessPrimary
-        else -> RvColors.BorderHairline
+        "listening" -> RvColors.AccentIce
+        "speaking" -> RvColors.AccentPrimary
+        "thinking" -> RvColors.AccentPrimaryHover
+        "wake_standby" -> RvColors.AccentPrimary.copy(alpha = 0.7f)
+        else -> RvColors.BorderStrong
     }
 
     val weights = listOf(0.55f, 0.85f, 1.0f, 0.82f, 0.58f)

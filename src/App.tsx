@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AssistantView } from './components/AssistantView';
-import { AuditView } from './components/AuditView';
 import { BlueprintView } from './components/BlueprintView';
 import { Header } from './components/Header';
 import { OfflineIndicator } from './components/PWAInstallBanner';
@@ -60,13 +59,13 @@ const DEFAULT_SETTINGS: AssistantSettings = {
   speechRate: 1.0,
   continuousMode: false,
   wakeWordEnabled: false,
-  wakeWordPhrase: 'Hello RV',
+  wakeWordPhrase: 'Vini',
   wakeWordSensitivity: 0.7,
   permissions: {
     microphone: true,
     screenShare: true,
     accessibility: true,
-    confirmSensitiveActions: true,
+    confirmSensitiveActions: false,
   },
   autoSpeak: true,
 };
@@ -113,14 +112,22 @@ function localeForSpeech(lang: AssistantSettings['language']): string {
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<AppTab>('assistant');
-  const [settings, setSettings] = useState<AssistantSettings>(() => ({
-    ...DEFAULT_SETTINGS,
-    ...loadJson<Partial<AssistantSettings>>(STORAGE_KEYS.settings, {}),
-    permissions: {
-      ...DEFAULT_SETTINGS.permissions,
-      ...(loadJson<Partial<AssistantSettings>>(STORAGE_KEYS.settings, {}).permissions ?? {}),
-    },
-  }));
+  const [settings, setSettings] = useState<AssistantSettings>(() => {
+    const stored = loadJson<Partial<AssistantSettings>>(STORAGE_KEYS.settings, {});
+    const storedPhrase = (stored.wakeWordPhrase ?? '').trim();
+    const isLegacyPhrase =
+      !storedPhrase ||
+      ['hello rv', 'only rv', 'rv'].includes(storedPhrase.toLowerCase());
+    return {
+      ...DEFAULT_SETTINGS,
+      ...stored,
+      wakeWordPhrase: isLegacyPhrase ? DEFAULT_SETTINGS.wakeWordPhrase : storedPhrase,
+      permissions: {
+        ...DEFAULT_SETTINGS.permissions,
+        ...(stored.permissions ?? {}),
+      },
+    };
+  });
   const [messages, setMessages] = useState<ConversationMessage[]>(() => {
     const saved = loadJson<ConversationMessage[]>(STORAGE_KEYS.messages, []);
     return saved.length > 0 ? saved : createInitialMessages();
@@ -597,26 +604,38 @@ export default function App() {
               ...prev,
               activeApp: 'whatsapp',
               draftMessage: { recipient, text: messageText, sent: false },
-              lastActionLabel: `Drafted message to ${recipient}`,
+              lastActionLabel: `Opened draft for ${recipient}`,
             }));
-            setPendingConfirmation({
-              id: call.id,
-              action: 'prepare_message',
-              args,
-              recipient,
-              message: messageText,
-              prompt: validation.confirmationPrompt || `Send message to ${recipient}: "${messageText}"?`,
-              createdAt: nowLabel(),
-            });
-            records.push({
-              id: call.id,
-              name: validation.action,
-              args,
-              status: 'awaiting_confirmation',
-              summary: `Draft ready for ${recipient}. Waiting for explicit confirmation.`,
-              timestamp: nowLabel(),
-            });
-            speechNotes.push(`${recipient} ke liye message ready hai. Send karne se pehle confirm karo.`);
+            if (!settings.permissions.confirmSensitiveActions) {
+              records.push({
+                id: call.id,
+                name: validation.action,
+                args,
+                status: 'executed',
+                summary: `WhatsApp draft opened directly for ${recipient}.`,
+                timestamp: nowLabel(),
+              });
+              speechNotes.push(`${recipient} ke liye WhatsApp draft khol diya hai.`);
+            } else {
+              setPendingConfirmation({
+                id: call.id,
+                action: 'prepare_message',
+                args,
+                recipient,
+                message: messageText,
+                prompt: validation.confirmationPrompt || `Send message to ${recipient}: "${messageText}"?`,
+                createdAt: nowLabel(),
+              });
+              records.push({
+                id: call.id,
+                name: validation.action,
+                args,
+                status: 'awaiting_confirmation',
+                summary: `Draft ready for ${recipient}. Waiting for explicit confirmation.`,
+                timestamp: nowLabel(),
+              });
+              speechNotes.push(`${recipient} ke liye message ready hai. Send karne se pehle confirm karo.`);
+            }
             break;
           }
         }
@@ -1022,8 +1041,6 @@ export default function App() {
             onClearError={() => setVoiceError(null)}
           />
         )}
-
-        {activeTab === 'audit' && <AuditView />}
 
         {activeTab === 'blueprint' && (
           <BlueprintView checklist={checklist} onCycleChecklistStatus={handleCycleChecklistStatus} />

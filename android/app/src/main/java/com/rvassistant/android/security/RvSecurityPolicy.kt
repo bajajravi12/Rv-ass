@@ -444,10 +444,10 @@ object RvSecurityPolicy {
     }
 
     /**
-     * Strict wake-phrase matcher for AARVI's exact wake phrase "Only Rv" (and Hindi/phonetic variants).
-     * Does NOT trigger on legacy "Hello RV" or bare "rv" words to prevent false activations.
+     * Strict wake-phrase matcher for AARVI's wake phrase "Vini" (and Hindi/phonetic forms of "Vini").
+     * Anchored at utterance start so legacy phrases like "Rv", "Only Rv", or "Hello RV" and mid-word matches do NOT trigger.
      */
-    fun matchWakeWord(transcript: String, wakePhrase: String = "Only Rv", sensitivity: Float = 0.7f): WakeWordMatch {
+    fun matchWakeWord(transcript: String, wakePhrase: String = "Vini", sensitivity: Float = 0.7f): WakeWordMatch {
         val normText = transcript.trim().lowercase()
             .replace(Regex("[.,!?।]+"), " ")
             .replace(Regex("\\s+"), " ")
@@ -460,30 +460,30 @@ object RvSecurityPolicy {
 
         val variants = linkedSetOf(
             normPhrase,
-            normPhrase.replace(Regex("\\brv\\b"), "r v"),
-            normPhrase.replace(Regex("\\brv\\b"), "are we"),
-            normPhrase.replace(Regex("\\brv\\b"), "our we"),
-            normPhrase.replace(Regex("\\brv\\b"), "arvi"),
-            "only rv",
-            "only r v",
-            "only arvi",
-            "ओनली आरवी",
-            "ओनली आर वी"
+            "vini",
+            "vinny",
+            "vinnie",
+            "veeni",
+            "wini",
+            "winnie",
+            "विनी",
+            "वीनी"
         )
         if (sensitivity >= 0.72f) {
-            variants.add("only are we")
-            variants.add("only our we")
-            variants.add("only r b")
-            variants.add("only rbi")
+            variants.add("veeny")
+            variants.add("veni")
+            variants.add("bini")
+            variants.add("binny")
+            variants.add("we knee")
         }
 
         for (variant in variants) {
             val escaped = Regex.escape(variant)
-            val re = Regex("(?:^|\\s)$escaped(?:\\s+(.*))?$")
+            val re = Regex("^$escaped(?:\\s+(.*))?$")
             val m = re.find(normText)
             if (m != null) {
                 val remainder = m.groupValues.getOrNull(1).orEmpty().trim()
-                val conf = if (variant == normPhrase) 1.0f else 0.85f
+                val conf = if (variant == normPhrase) 1.0f else if (variant.startsWith("vin")) 0.92f else 0.8f
                 return WakeWordMatch(true, remainder, conf)
             }
         }

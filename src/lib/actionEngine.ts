@@ -435,7 +435,7 @@ export function validateToolAction(
 
 export function matchWakeWord(
   transcript: string,
-  wakePhrase = 'hello rv',
+  wakePhrase = 'vini',
   sensitivity = 0.7,
 ): { matched: boolean; remainder: string; confidence: number } {
   const normalizedTranscript = transcript.trim().toLowerCase().replace(/[.,!?।]+/g, ' ').replace(/\s+/g, ' ');
@@ -446,31 +446,30 @@ export function matchWakeWord(
 
   const variants = new Set<string>([
     normalizedPhrase,
-    normalizedPhrase.replace(/\brv\b/g, 'r v'),
-    normalizedPhrase.replace(/\brv\b/g, 'arvi'),
-    normalizedPhrase.replace(/\brv\b/g, 'a r v'),
-    'hello rv',
-    'hey rv',
-    'hi rv',
-    'hello r v',
-    'हेलो आरवी',
-    'हे आरवी',
-    'हेलो आर वी',
+    'vini',
+    'vinny',
+    'vinnie',
+    'veeni',
+    'wini',
+    'winnie',
+    'विनी',
+    'वीनी',
   ]);
 
-  if (sensitivity >= 0.75) {
-    variants.add('hello are we');
-    variants.add('hello army');
-    variants.add('hello rbi');
+  if (sensitivity >= 0.72) {
+    variants.add('veeny');
+    variants.add('veni');
+    variants.add('bini');
+    variants.add('binny');
+    variants.add('we knee');
   }
 
   for (const variant of variants) {
-    const idx = normalizedTranscript.indexOf(variant);
-    if (idx !== -1) {
-      const remainder = normalizedTranscript
-        .slice(idx + variant.length)
-        .trim();
-      const confidence = variant === normalizedPhrase ? 1 : variant.includes('rv') ? 0.92 : 0.78;
+    const escaped = variant.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const match = new RegExp(`^${escaped}(?:\\s+(.*))?$`).exec(normalizedTranscript);
+    if (match) {
+      const remainder = (match[1] ?? '').trim();
+      const confidence = variant === normalizedPhrase ? 1 : variant.startsWith('vin') ? 0.92 : 0.8;
       return { matched: true, remainder, confidence };
     }
   }

@@ -94,8 +94,8 @@ fun PermissionsGuideScreen(
 
         item {
             PermissionCard(
-                title = "Notifications (Foreground Service)",
-                detail = "Android requires a persistent notification with a Stop button whenever background microphone listening is enabled.",
+                title = "Notifications (Quiet Standby)",
+                detail = "Android requires a minimal silent notification for background hotword listening — kept quiet and collapsed with a Stop button (never pops up while idle).",
                 granted = status.notificationsGranted,
                 buttonLabel = if (status.notificationsGranted) "Granted" else "Allow Alerts",
                 onClick = onRequestNotifications
@@ -105,7 +105,7 @@ fun PermissionsGuideScreen(
         item {
             PermissionCard(
                 title = "Floating Popup (Display over other apps)",
-                detail = "Shows the Hey-Google-style AARVI popup card at the top of any screen when you say \"Only Rv\" in the background.",
+                detail = "Shows the Siri-style AARVI popup card on screen when you say \"Vini\". On the lock screen, AARVI lights up and answers locally (private apps still require unlock).",
                 granted = status.overlayGranted,
                 buttonLabel = if (status.overlayGranted) "Granted" else "Allow Popup",
                 onClick = {

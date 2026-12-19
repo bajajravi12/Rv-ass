@@ -64,7 +64,7 @@ export function BlueprintView({ checklist, onCycleChecklistStatus }: BlueprintVi
   return (
     <div className="mx-auto max-w-7xl space-y-6 px-4 py-6 sm:px-6 lg:py-8">
       {/* Intro & APK Honesty Banner */}
-      <section className="rounded-2xl border border-[var(--border-hairline)] bg-white p-6">
+      <section className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-6">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
           <div className="max-w-3xl">
             <h1 className="font-display text-2xl font-bold tracking-tight text-[var(--text-primary)]">
@@ -74,14 +74,14 @@ export function BlueprintView({ checklist, onCycleChecklistStatus }: BlueprintVi
               Ready-to-drop-in Kotlin, Gradle, AccessibilityService, and local Termux Node.js proxy code adapted directly from
               <span className="font-mono text-xs text-[var(--text-primary)]"> fundotinc/joyride</span>.
             </p>
-            <p className="mt-2 rounded-lg border border-amber-200 bg-[var(--warning-soft)] px-3 py-2 text-xs text-[var(--warning-primary)]">
+            <p className="mt-2 rounded-lg border border-[var(--warning-border)] bg-[var(--warning-soft)] px-3 py-2 text-xs text-[var(--warning-primary)]">
               Real native Android source code is now implemented in <span className="font-mono">/android/</span> (Kotlin, Jetpack Compose, AccessibilityService, DataStore, OkHttp, JUnit tests) with CI APK workflow at <span className="font-mono">.github/workflows/android-apk.yml</span>. This sandbox has no JDK/Android SDK, so compile the APK via GitHub Actions or Android Studio.
             </p>
           </div>
           <button
             type="button"
             onClick={handleDownloadBundle}
-            className="inline-flex items-center gap-2 rounded-lg bg-[var(--accent-primary)] px-4 py-2.5 text-xs font-semibold text-white hover:bg-[var(--accent-primary-hover)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="inline-flex items-center gap-2 rounded-lg bg-[var(--accent-primary)] px-4 py-2.5 text-xs font-semibold text-[var(--accent-on-primary)] hover:bg-[var(--accent-primary-hover)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Download className="h-3.5 w-3.5" />
             <span>Download Fork Bundle</span>
@@ -90,7 +90,7 @@ export function BlueprintView({ checklist, onCycleChecklistStatus }: BlueprintVi
       </section>
 
       {/* Code Module Explorer */}
-      <section className="grid gap-4 rounded-2xl border border-[var(--border-hairline)] bg-white p-4 lg:grid-cols-[270px_minmax(0,1fr)] lg:p-6">
+      <section className="grid gap-4 rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4 lg:grid-cols-[270px_minmax(0,1fr)] lg:p-6">
         <div className="flex flex-col gap-1.5">
           <h2 className="mb-1 px-2 font-display text-sm font-semibold text-[var(--text-primary)]">
             Fork Source Files
@@ -115,29 +115,29 @@ export function BlueprintView({ checklist, onCycleChecklistStatus }: BlueprintVi
           })}
         </div>
 
-        <div className="min-w-0 flex flex-col rounded-xl border border-[var(--border-hairline)] bg-[#0f172a] text-slate-100">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 px-4 py-3">
+        <div className="min-w-0 flex flex-col rounded-xl border border-[var(--border-strong)] bg-[#040a14] text-slate-100">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-hairline)] px-4 py-3">
             <div className="min-w-0">
-              <p className="truncate font-mono text-xs font-medium text-slate-100">{activeFile.targetPath}</p>
-              <p className="mt-0.5 text-[11px] text-slate-400">{activeFile.summary}</p>
+              <p className="truncate font-mono text-xs font-medium text-[var(--text-primary)]">{activeFile.targetPath}</p>
+              <p className="mt-0.5 text-[11px] text-[var(--text-muted)]">{activeFile.summary}</p>
             </div>
             <button
               type="button"
               onClick={() => handleCopy(activeFile.id, activeFile.content)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700 whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-subtle)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--accent-primary)] whitespace-nowrap shrink-0 cursor-pointer"
             >
-              {copiedId === activeFile.id ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
+              {copiedId === activeFile.id ? <Check className="h-3.5 w-3.5 text-[var(--success-primary)]" /> : <Copy className="h-3.5 w-3.5" />}
               <span>{copiedId === activeFile.id ? 'Copied' : 'Copy Code'}</span>
             </button>
           </div>
-          <pre className="max-h-[480px] overflow-auto p-4 font-mono text-xs leading-relaxed text-slate-200">
+          <pre className="max-h-[480px] overflow-auto p-4 font-mono text-xs leading-relaxed text-[#cfe3f7]">
             <code>{activeFile.content}</code>
           </pre>
         </div>
       </section>
 
       {/* Termux Setup & Build Steps */}
-      <section className="rounded-2xl border border-[var(--border-hairline)] bg-white p-6">
+      <section className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-6">
         <h2 className="font-display text-base font-semibold text-[var(--text-primary)]">
           Termux &amp; Android Build Instructions
         </h2>
@@ -166,7 +166,7 @@ export function BlueprintView({ checklist, onCycleChecklistStatus }: BlueprintVi
 
       {/* 14-Point Testing Checklist & Security Report */}
       <div className="grid gap-6 lg:grid-cols-2">
-        <section className="rounded-2xl border border-[var(--border-hairline)] bg-white p-6">
+        <section className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-6">
           <div className="flex items-center justify-between gap-2">
             <h2 className="font-display text-base font-semibold text-[var(--text-primary)]">
               Phase 10: 14-Point Test Checklist
@@ -205,7 +205,7 @@ export function BlueprintView({ checklist, onCycleChecklistStatus }: BlueprintVi
           </div>
         </section>
 
-        <section className="rounded-2xl border border-[var(--border-hairline)] bg-white p-6">
+        <section className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-6">
           <h2 className="font-display text-base font-semibold text-[var(--text-primary)]">
             Security Audit Report
           </h2>

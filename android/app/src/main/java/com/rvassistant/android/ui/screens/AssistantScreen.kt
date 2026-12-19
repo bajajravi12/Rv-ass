@@ -72,6 +72,7 @@ import com.rvassistant.android.model.DeviceStatus
 import com.rvassistant.android.model.PendingMessageConfirmation
 import com.rvassistant.android.model.AssistantState
 import com.rvassistant.android.model.OperatingMode
+import com.rvassistant.android.ui.components.SiriOrb
 import com.rvassistant.android.ui.components.VoiceBarsVisualizer
 import com.rvassistant.android.ui.theme.RvColors
 
@@ -191,26 +192,16 @@ fun AssistantScreen(
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(12.dp))
                                 .background(RvColors.Canvas)
-                                .padding(vertical = 18.dp, horizontal = 12.dp),
+                                .padding(vertical = 16.dp, horizontal = 12.dp),
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(72.dp)
-                                    .clip(CircleShape)
-                                    .background(if (isListening) RvColors.DangerPrimary else RvColors.AccentPrimary)
-                                    .clickable { onToggleMic() },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = if (isListening) Icons.Default.MicOff else Icons.Default.Mic,
-                                    contentDescription = if (isListening) "Stop listening" else "Start voice command",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(32.dp)
-                                )
-                            }
+                            SiriOrb(
+                                mode = visualMode,
+                                rmsLevel = rmsLevel,
+                                onClick = onToggleMic
+                            )
 
-                            Spacer(Modifier.height(10.dp))
+                            Spacer(Modifier.height(6.dp))
                             VoiceBarsVisualizer(mode = visualMode, rmsLevel = rmsLevel)
                             Spacer(Modifier.height(6.dp))
 
@@ -220,7 +211,7 @@ fun AssistantScreen(
                                     isSpeaking -> "Speaking reply — tap Stop to interrupt"
                                     isThinking -> "Processing command with Gemini..."
                                     status.wakeServiceRunning -> status.wakeEngineStatus
-                                    else -> "Tap microphone to speak or type below"
+                                    else -> "Tap orb to speak or type below"
                                 },
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Medium,
@@ -254,7 +245,7 @@ fun AssistantScreen(
                                     modifier = Modifier.padding(top = 8.dp),
                                     shape = RoundedCornerShape(8.dp),
                                     color = RvColors.WarningSoft,
-                                    border = BorderStroke(1.dp, Color(0xFFFCD34D))
+                                    border = BorderStroke(1.dp, RvColors.WarningBorder)
                                 ) {
                                     Row(
                                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
@@ -364,7 +355,7 @@ fun AssistantScreen(
                         },
                         border = if (isUser) null else BorderStroke(
                             1.dp,
-                            if (msg.isError) Color(0xFFFCA5A5) else RvColors.BorderHairline
+                            if (msg.isError) RvColors.DangerBorder else RvColors.BorderHairline
                         ),
                         modifier = Modifier.fillMaxWidth(0.92f)
                     ) {
@@ -373,7 +364,7 @@ fun AssistantScreen(
                                 msg.text,
                                 fontSize = 14.sp,
                                 color = when {
-                                    isUser -> Color.White
+                                    isUser -> RvColors.AccentOnPrimary
                                     msg.isError -> RvColors.DangerPrimary
                                     else -> RvColors.TextPrimary
                                 }
@@ -503,7 +494,10 @@ fun AssistantScreen(
                     },
                     enabled = !isThinking && inputText.isNotBlank(),
                     shape = RoundedCornerShape(10.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = RvColors.AccentPrimary)
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = RvColors.AccentPrimary,
+                        contentColor = RvColors.AccentOnPrimary
+                    )
                 ) {
                     Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send", modifier = Modifier.size(18.dp))
                 }
@@ -529,7 +523,10 @@ fun AssistantScreen(
             confirmButton = {
                 Button(
                     onClick = onApproveMessage,
-                    colors = ButtonDefaults.buttonColors(containerColor = RvColors.AccentPrimary)
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = RvColors.AccentPrimary,
+                        contentColor = RvColors.AccentOnPrimary
+                    )
                 ) {
                     Text(if (isCall) "Open Dialer" else "Open Draft")
                 }

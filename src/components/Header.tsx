@@ -8,16 +8,16 @@ interface HeaderProps {
   isActiveSession: boolean;
 }
 
+// Audit tab intentionally hidden from navigation per user request.
 const NAV_ITEMS: Array<{ id: AppTab; label: string }> = [
   { id: 'assistant', label: 'Assistant' },
-  { id: 'audit', label: 'Audit' },
   { id: 'blueprint', label: 'Blueprint' },
   { id: 'settings', label: 'Settings' },
 ];
 
 export function Header({ activeTab, onSelectTab, onEmergencyStop, isActiveSession }: HeaderProps) {
   return (
-    <header className="sticky top-0 z-30 border-b border-[var(--border-hairline)] bg-white/95 backdrop-blur-sm">
+    <header className="sticky top-0 z-30 border-b border-[var(--border-hairline)] bg-[var(--bg-surface)]/92 backdrop-blur-md">
       <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-4 px-4 sm:gap-8 sm:px-6">
         <button
           type="button"
@@ -44,7 +44,7 @@ export function Header({ activeTab, onSelectTab, onEmergencyStop, isActiveSessio
               >
                 {item.label}
                 {active && (
-                  <span className="absolute inset-x-0 -bottom-[17px] h-0.5 bg-[var(--accent-primary)]" />
+                  <span className="absolute inset-x-0 -bottom-[17px] h-0.5 bg-[var(--accent-primary)] shadow-[0_0_8px_rgba(56,189,248,0.65)]" />
                 )}
               </button>
             );
@@ -57,8 +57,8 @@ export function Header({ activeTab, onSelectTab, onEmergencyStop, isActiveSessio
           aria-label="Emergency Stop"
           className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
             isActiveSession
-              ? 'bg-[var(--danger-primary)] text-white hover:bg-red-700'
-              : 'border border-red-200 bg-[var(--danger-soft)] text-[var(--danger-primary)] hover:bg-red-100'
+              ? 'bg-[var(--danger-primary)] text-[#09111c] hover:bg-red-300'
+              : 'border border-[var(--danger-border)] bg-[var(--danger-soft)] text-[var(--danger-primary)] hover:bg-[#3f2027]'
           }`}
         >
           <OctagonX className="h-3.5 w-3.5 shrink-0" />
@@ -68,7 +68,7 @@ export function Header({ activeTab, onSelectTab, onEmergencyStop, isActiveSessio
 
       <nav
         aria-label="Mobile navigation"
-        className="flex md:hidden items-center justify-around border-t border-[var(--border-hairline)] bg-white px-2"
+        className="flex md:hidden items-center justify-around border-t border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2"
       >
         {NAV_ITEMS.map((item) => {
           const active = activeTab === item.id;
@@ -78,7 +78,7 @@ export function Header({ activeTab, onSelectTab, onEmergencyStop, isActiveSessio
               type="button"
               onClick={() => onSelectTab(item.id)}
               aria-current={active ? 'page' : undefined}
-              className={`min-h-[44px] px-3 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`min-h-[44px] px-4 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 active
                   ? 'text-[var(--accent-primary)] border-b-2 border-[var(--accent-primary)]'
                   : 'text-[var(--text-secondary)]'

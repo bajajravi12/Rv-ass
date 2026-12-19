@@ -1,23 +1,30 @@
 @import "tailwindcss";
 
 :root {
-  --bg-canvas: #f6f7f9;
-  --bg-surface: #ffffff;
-  --bg-subtle: #eef1f5;
-  --text-primary: #0e1117;
-  --text-secondary: #475467;
-  --text-muted: #667085;
-  --border-hairline: #e4e7ec;
-  --border-strong: #d0d5dd;
-  --accent-primary: #1d4ed8;
-  --accent-primary-hover: #1e40af;
-  --accent-soft: #eff6ff;
-  --danger-primary: #dc2626;
-  --danger-soft: #fef2f2;
-  --success-primary: #15803d;
-  --success-soft: #f0fdf4;
-  --warning-primary: #b45309;
-  --warning-soft: #fffbeb;
+  --bg-canvas: #07111f;
+  --bg-surface: #0d1b2e;
+  --bg-subtle: #13263f;
+  --bg-elevated: #102238;
+  --text-primary: #eaf4ff;
+  --text-secondary: #a2bcd8;
+  --text-muted: #7390b0;
+  --border-hairline: #1e3756;
+  --border-strong: #2b4f78;
+  --accent-primary: #38bdf8;
+  --accent-primary-hover: #0ea5e9;
+  --accent-ice: #7dd3fc;
+  --accent-deep: #1d4ed8;
+  --accent-on-primary: #061322;
+  --accent-soft: #102b44;
+  --danger-primary: #f87171;
+  --danger-soft: #311a20;
+  --danger-border: #5c2832;
+  --success-primary: #34d399;
+  --success-soft: #0f2d28;
+  --success-border: #1b4d43;
+  --warning-primary: #fbbf24;
+  --warning-soft: #302611;
+  --warning-border: #594518;
 }
 
 @layer base {
@@ -25,7 +32,9 @@
   body {
     background-color: var(--bg-canvas);
     color: var(--text-primary);
+    color-scheme: dark;
     font-family: "DM Sans", system-ui, -apple-system, sans-serif;
+    letter-spacing: 0.005em;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
   }
@@ -57,6 +66,99 @@
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
+}
+
+/* Siri-inspired flowing light-blue orb animations (compositor-only) */
+@keyframes siri-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes siri-spin-reverse {
+  from {
+    transform: rotate(360deg);
+  }
+  to {
+    transform: rotate(0deg);
+  }
+}
+
+@keyframes siri-breathe {
+  0%,
+  100% {
+    transform: scale(0.96);
+    opacity: 0.72;
+  }
+  50% {
+    transform: scale(1.06);
+    opacity: 1;
+  }
+}
+
+@keyframes siri-ripple {
+  0% {
+    transform: scale(0.92);
+    opacity: 0.55;
+  }
+  100% {
+    transform: scale(1.58);
+    opacity: 0;
+  }
+}
+
+@keyframes siri-ribbon-shift {
+  0% {
+    transform: translateX(-25%) scaleX(0.9);
+    opacity: 0.65;
+  }
+  50% {
+    transform: translateX(25%) scaleX(1.1);
+    opacity: 1;
+  }
+  100% {
+    transform: translateX(-25%) scaleX(0.9);
+    opacity: 0.65;
+  }
+}
+
+.siri-spin {
+  animation: siri-spin 6s linear infinite;
+}
+
+.siri-spin-fast {
+  animation: siri-spin 2.2s linear infinite;
+}
+
+.siri-spin-reverse {
+  animation: siri-spin-reverse 4.5s linear infinite;
+}
+
+.siri-spin-reverse-fast {
+  animation: siri-spin-reverse 1.9s linear infinite;
+}
+
+.siri-breathe {
+  animation: siri-breathe 2.8s ease-in-out infinite;
+}
+
+.siri-breathe-fast {
+  animation: siri-breathe 1.15s ease-in-out infinite;
+}
+
+.siri-ripple {
+  animation: siri-ripple 2.1s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+}
+
+.siri-ripple-delayed {
+  animation: siri-ripple 2.1s cubic-bezier(0.16, 1, 0.3, 1) 0.9s infinite;
+}
+
+.siri-ribbon {
+  animation: siri-ribbon-shift 3.8s ease-in-out infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {

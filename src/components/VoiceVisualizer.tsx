@@ -62,14 +62,14 @@ export function VoiceVisualizer({ mode }: VoiceVisualizerProps) {
 
   const barColor =
     mode === 'listening'
-      ? 'bg-[var(--danger-primary)]'
+      ? 'bg-[var(--accent-ice)] shadow-[0_0_8px_rgba(125,211,252,0.75)]'
       : mode === 'speaking'
-        ? 'bg-[var(--accent-primary)]'
+        ? 'bg-[var(--accent-primary)] shadow-[0_0_8px_rgba(56,189,248,0.6)]'
         : mode === 'thinking'
-          ? 'bg-slate-700'
+          ? 'bg-sky-500/80'
           : mode === 'wake_standby'
-            ? 'bg-blue-400'
-            : 'bg-slate-300';
+            ? 'bg-sky-400/70'
+            : 'bg-[var(--border-strong)]';
 
   return (
     <div

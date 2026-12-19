@@ -37,12 +37,17 @@ class SettingsRepository(private val context: Context) {
         val CONTINUOUS_MODE = booleanPreferencesKey("continuous_mode")
         val ALLOW_SCREEN_READ = booleanPreferencesKey("allow_screen_read")
         val ALLOW_ACCESSIBILITY = booleanPreferencesKey("allow_accessibility")
-        val CONFIRM_MESSAGES = booleanPreferencesKey("confirm_messages")
+        val CONFIRM_MESSAGES = booleanPreferencesKey("confirm_messages_v2")
     }
 
     private fun readSettings(prefs: Preferences): AssistantSettings {
         val storedPhrase = prefs[Keys.WAKE_PHRASE]?.trim().orEmpty()
-        val resolvedPhrase = if (storedPhrase.isEmpty() || storedPhrase.equals("Hello RV", ignoreCase = true)) {
+        val resolvedPhrase = if (
+            storedPhrase.isEmpty() ||
+            storedPhrase.equals("Hello RV", ignoreCase = true) ||
+            storedPhrase.equals("Only Rv", ignoreCase = true) ||
+            storedPhrase.equals("Rv", ignoreCase = true)
+        ) {
             AarviPersona.DEFAULT_WAKE_PHRASE
         } else {
             storedPhrase
@@ -63,7 +68,7 @@ class SettingsRepository(private val context: Context) {
             continuousMode = prefs[Keys.CONTINUOUS_MODE] ?: false,
             allowScreenRead = prefs[Keys.ALLOW_SCREEN_READ] ?: false,
             allowAccessibilityControl = prefs[Keys.ALLOW_ACCESSIBILITY] ?: true,
-            confirmMessages = prefs[Keys.CONFIRM_MESSAGES] ?: true
+            confirmMessages = prefs[Keys.CONFIRM_MESSAGES] ?: false
         )
     }
 

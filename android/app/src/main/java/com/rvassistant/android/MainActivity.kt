@@ -3,6 +3,7 @@ package com.rvassistant.android
 import android.Manifest
 import android.os.Build
 import android.os.Bundle
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -63,6 +64,16 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            setShowWhenLocked(true)
+            setTurnScreenOn(true)
+        } else {
+            @Suppress("DEPRECATION")
+            window.addFlags(
+                WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
+                    WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+            )
+        }
 
         setContent {
             RvAssistantTheme {
@@ -126,10 +137,10 @@ class MainActivity : ComponentActivity() {
                                 Button(
                                     onClick = { viewModel.emergencyStop() },
                                     shape = RoundedCornerShape(8.dp),
-                                    border = if (isSessionActive) null else BorderStroke(1.dp, Color(0xFFFCA5A5)),
+                                    border = if (isSessionActive) null else BorderStroke(1.dp, RvColors.DangerBorder),
                                     colors = ButtonDefaults.buttonColors(
                                         containerColor = if (isSessionActive) RvColors.DangerPrimary else RvColors.DangerSoft,
-                                        contentColor = if (isSessionActive) Color.White else RvColors.DangerPrimary
+                                        contentColor = if (isSessionActive) RvColors.AccentOnPrimary else RvColors.DangerPrimary
                                     )
                                 ) {
                                     Icon(Icons.Default.Dangerous, null, modifier = Modifier.size(15.dp))

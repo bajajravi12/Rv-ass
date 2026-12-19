@@ -117,16 +117,25 @@ test('validateToolAction supports enter_text safely and get_foreground_app', () 
   assert.equal(fg.valid, true);
 });
 
-test('matchWakeWord detects English, Hinglish, and Devanagari phrases', () => {
-  const en = matchWakeWord('Hello RV open Chrome please', 'hello rv', 0.7);
+test('matchWakeWord detects strict Vini wake word in English and Devanagari', () => {
+  const en = matchWakeWord('Vini open Chrome please', 'vini', 0.7);
   assert.equal(en.matched, true);
   assert.equal(en.remainder, 'open chrome please');
 
-  const hi = matchWakeWord('हेलो आरवी यूट्यूब खोलो', 'hello rv', 0.7);
+  const spelling = matchWakeWord('Vinny play music', 'vini', 0.7);
+  assert.equal(spelling.matched, true);
+  assert.equal(spelling.remainder, 'play music');
+
+  const hi = matchWakeWord('विनी यूट्यूब खोलो', 'vini', 0.7);
   assert.equal(hi.matched, true);
   assert.equal(hi.remainder, 'यूट्यूब खोलो');
 
-  const miss = matchWakeWord('What is the weather today', 'hello rv', 0.5);
+  assert.equal(matchWakeWord('Rv open Chrome', 'vini', 0.7).matched, false);
+  assert.equal(matchWakeWord('Only Rv open Chrome', 'vini', 0.7).matched, false);
+  assert.equal(matchWakeWord('Hello RV open Chrome', 'vini', 0.7).matched, false);
+  assert.equal(matchWakeWord('service is running fine', 'vini', 0.7).matched, false);
+
+  const miss = matchWakeWord('What is the weather today', 'vini', 0.5);
   assert.equal(miss.matched, false);
 });
 

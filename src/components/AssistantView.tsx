@@ -2,8 +2,6 @@ import {
   CheckCircle2,
   ExternalLink,
   Loader2,
-  Mic,
-  MicOff,
   Radio,
   Send,
   ShieldAlert,
@@ -24,6 +22,7 @@ import type {
 } from '../lib/types';
 import { VirtualAndroid } from './VirtualAndroid';
 import { PWAInstallButton } from './PWAInstallBanner';
+import { SiriOrb } from './SiriOrb';
 import { VoiceVisualizer } from './VoiceVisualizer';
 
 interface AssistantViewProps {
@@ -102,10 +101,10 @@ export function AssistantView({
         {/* Left: Primary Voice & Conversation Workbench */}
         <section className="flex flex-col gap-5">
           {/* Voice Control Focal Anchor */}
-          <div className="rounded-2xl border border-[var(--border-hairline)] bg-white p-6">
+          <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-6">
             <div className="flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
               <div className="flex items-center gap-4">
-                <div className="relative h-14 w-14 shrink-0 overflow-hidden rounded-2xl border border-[var(--border-hairline)] bg-[#f1f5f9]">
+                <div className="relative h-14 w-14 shrink-0 overflow-hidden rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-subtle)]">
                   <img
                     src="/src/assets/images/rv_assistant_icon_1797657380108.jpg"
                     alt="RV Assistant emblem"
@@ -134,8 +133,8 @@ export function AssistantView({
                   aria-pressed={settings.wakeWordEnabled}
                   className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                     settings.wakeWordEnabled
-                      ? 'border-[var(--accent-primary)] bg-[var(--accent-soft)] text-[var(--accent-primary)]'
-                      : 'border-[var(--border-hairline)] bg-white text-[var(--text-secondary)] hover:bg-[var(--bg-canvas)]'
+                      ? 'border-[var(--accent-primary)]/60 bg-[var(--accent-soft)] text-[var(--accent-ice)] shadow-[0_0_12px_rgba(56,189,248,0.2)]'
+                      : 'border-[var(--border-hairline)] bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]'
                   }`}
                 >
                   <Radio className="h-3.5 w-3.5 shrink-0" />
@@ -144,22 +143,30 @@ export function AssistantView({
               </div>
             </div>
 
-            <div className="mt-6 flex flex-col items-center justify-center rounded-xl bg-[var(--bg-canvas)] px-4 py-6">
-              <button
-                type="button"
-                onClick={onToggleMic}
-                aria-label={isListening ? 'Stop listening' : 'Start voice command'}
-                aria-pressed={isListening}
-                className={`flex h-20 w-20 items-center justify-center rounded-full shadow-sm transition-transform active:scale-95 cursor-pointer ${
-                  isListening
-                    ? 'bg-[var(--danger-primary)] text-white hover:bg-red-700'
-                    : 'bg-[var(--accent-primary)] text-white hover:bg-[var(--accent-primary-hover)]'
+            <div className="relative mt-6 flex flex-col items-center justify-center overflow-hidden rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-4 py-6">
+              {/* Siri-inspired animated light-blue wave ribbon along bottom edge */}
+              <span
+                aria-hidden="true"
+                className={`pointer-events-none absolute inset-x-6 bottom-0 h-1 rounded-full transition-opacity duration-300 ${
+                  visualMode === 'listening' || visualMode === 'speaking' || visualMode === 'wake_standby'
+                    ? 'siri-ribbon opacity-100'
+                    : 'opacity-20'
                 }`}
-              >
-                {isListening ? <MicOff className="h-8 w-8" /> : <Mic className="h-8 w-8" />}
-              </button>
+                style={{
+                  background:
+                    'linear-gradient(90deg, transparent 0%, #1d4ed8 18%, #38bdf8 48%, #bae6fd 58%, #38bdf8 74%, transparent 100%)',
+                  filter: 'blur(1px)',
+                }}
+              />
 
-              <div className="mt-3">
+              <SiriOrb
+                mode={visualMode}
+                onClick={onToggleMic}
+                ariaLabel={isListening ? 'Stop listening' : 'Start voice command'}
+                ariaPressed={isListening}
+              />
+
+              <div className="mt-1">
                 <VoiceVisualizer mode={visualMode} />
               </div>
 
@@ -172,7 +179,7 @@ export function AssistantView({
                       ? 'Processing command with Gemini...'
                       : settings.wakeWordEnabled
                         ? `Listening locally for "${settings.wakeWordPhrase}"`
-                        : 'Tap microphone to speak or type a command below'}
+                        : 'Tap orb to speak or type a command below'}
               </p>
 
               <div className="mt-2 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-xs text-[var(--text-muted)]">
@@ -198,7 +205,7 @@ export function AssistantView({
               )}
 
               {voiceError && (
-                <div className="mt-3 flex items-center gap-2 rounded-lg border border-amber-200 bg-[var(--warning-soft)] px-3 py-1.5 text-xs text-[var(--warning-primary)]">
+                <div className="mt-3 flex items-center gap-2 rounded-lg border border-[var(--warning-border)] bg-[var(--warning-soft)] px-3 py-1.5 text-xs text-[var(--warning-primary)]">
                   <span>{voiceError}</span>
                   <button
                     type="button"
@@ -220,7 +227,7 @@ export function AssistantView({
                   type="button"
                   disabled={isThinking}
                   onClick={() => onSendCommand(cmd.prompt)}
-                  className="rounded-lg border border-[var(--border-hairline)] bg-white px-3 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:border-[var(--accent-primary)] hover:text-[var(--accent-primary)] disabled:opacity-50 transition-colors cursor-pointer"
+                  className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-3 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:border-[var(--accent-primary)] hover:text-[var(--accent-ice)] disabled:opacity-50 transition-colors cursor-pointer"
                 >
                   {cmd.label}
                 </button>
@@ -229,7 +236,7 @@ export function AssistantView({
           </div>
 
           {/* Conversation History */}
-          <div className="flex flex-col rounded-2xl border border-[var(--border-hairline)] bg-white">
+          <div className="flex flex-col rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
             <div className="flex flex-col gap-0.5 border-b border-[var(--border-hairline)] px-5 py-3.5 sm:flex-row sm:items-center sm:justify-between">
               <h2 className="font-display text-sm font-semibold text-[var(--text-primary)]">
                 Conversation &amp; Action Trace
@@ -258,18 +265,18 @@ export function AssistantView({
                   <div
                     className={`max-w-[88%] rounded-xl px-4 py-2.5 text-sm leading-relaxed ${
                       msg.role === 'user'
-                        ? 'bg-[var(--accent-primary)] text-white'
+                        ? 'bg-[var(--accent-primary)] text-[var(--accent-on-primary)] font-medium'
                         : msg.error
-                          ? 'border border-red-200 bg-[var(--danger-soft)] text-[var(--danger-primary)]'
+                          ? 'border border-[var(--danger-border)] bg-[var(--danger-soft)] text-[var(--danger-primary)]'
                           : msg.role === 'system'
                             ? 'border border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--text-secondary)]'
-                            : 'border border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--text-primary)]'
+                            : 'border border-[var(--border-hairline)] bg-[var(--bg-subtle)] text-[var(--text-primary)]'
                     }`}
                   >
                     <p className="whitespace-pre-wrap">{msg.text}</p>
 
                     {msg.actions && msg.actions.length > 0 && (
-                      <div className="mt-2.5 space-y-1.5 border-t border-slate-200/80 pt-2">
+                      <div className="mt-2.5 space-y-1.5 border-t border-[var(--border-hairline)] pt-2">
                         {msg.actions.map((act) => (
                           <div key={act.id} className="text-xs text-[var(--text-secondary)]">
                             <div className="flex flex-wrap items-center gap-1.5">
@@ -306,7 +313,7 @@ export function AssistantView({
                     )}
 
                     {msg.sources && msg.sources.length > 0 && (
-                      <div className="mt-2.5 border-t border-slate-200/80 pt-2 text-[11px]">
+                      <div className="mt-2.5 border-t border-[var(--border-hairline)] pt-2 text-[11px]">
                         <p className="font-medium text-[var(--text-secondary)] mb-1">Grounded sources</p>
                         <ul className="space-y-1">
                           {msg.sources.slice(0, 4).map((src, idx) => (
@@ -352,13 +359,13 @@ export function AssistantView({
                 onChange={(e) => setInput(e.target.value)}
                 placeholder="Type command in Hindi / English..."
                 disabled={isThinking}
-                className="min-h-[42px] flex-1 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3.5 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent-primary)] focus:bg-white focus:outline-none"
+                className="min-h-[42px] flex-1 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3.5 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent-primary)] focus:bg-[var(--bg-subtle)] focus:outline-none"
               />
               <button
                 type="submit"
                 disabled={isThinking || !input.trim()}
                 aria-label="Send command"
-                className="inline-flex min-h-[42px] items-center gap-1.5 rounded-lg bg-[var(--accent-primary)] px-4 text-sm font-medium text-white hover:bg-[var(--accent-primary-hover)] disabled:opacity-50 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                className="inline-flex min-h-[42px] items-center gap-1.5 rounded-lg bg-[var(--accent-primary)] px-4 text-sm font-semibold text-[var(--accent-on-primary)] hover:bg-[var(--accent-primary-hover)] disabled:opacity-50 transition-colors cursor-pointer whitespace-nowrap shrink-0"
               >
                 <Send className="h-4 w-4" />
                 <span>Send</span>
@@ -368,7 +375,7 @@ export function AssistantView({
                 onClick={onStopSpeaking}
                 aria-label={settings.autoSpeak ? 'Mute active speech' : 'Speech muted'}
                 title="Stop speaking"
-                className="inline-flex h-[42px] w-[42px] shrink-0 items-center justify-center rounded-lg border border-[var(--border-hairline)] bg-white text-[var(--text-secondary)] hover:bg-[var(--bg-canvas)] cursor-pointer"
+                className="inline-flex h-[42px] w-[42px] shrink-0 items-center justify-center rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] cursor-pointer"
               >
                 {isSpeaking ? <Volume2 className="h-4 w-4 text-[var(--accent-primary)]" /> : <VolumeX className="h-4 w-4" />}
               </button>
@@ -395,7 +402,7 @@ export function AssistantView({
           aria-modal="true"
           aria-labelledby="confirm-action-title"
         >
-          <div className="w-full max-w-md rounded-2xl border border-[var(--border-hairline)] bg-white p-6 shadow-lg">
+          <div className="w-full max-w-md rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-surface)] p-6 shadow-2xl">
             <div className="flex items-start gap-3">
               <ShieldAlert className="mt-0.5 h-5 w-5 shrink-0 text-[var(--warning-primary)]" />
               <div>
@@ -415,14 +422,14 @@ export function AssistantView({
               <button
                 type="button"
                 onClick={onCancelAction}
-                className="rounded-lg border border-[var(--border-hairline)] bg-white px-4 py-2 text-sm font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-canvas)] cursor-pointer"
+                className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-4 py-2 text-sm font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
               >
                 Cancel
               </button>
               <button
                 type="button"
                 onClick={onConfirmAction}
-                className="rounded-lg bg-[var(--accent-primary)] px-4 py-2 text-sm font-medium text-white hover:bg-[var(--accent-primary-hover)] cursor-pointer"
+                className="rounded-lg bg-[var(--accent-primary)] px-4 py-2 text-sm font-semibold text-[var(--accent-on-primary)] hover:bg-[var(--accent-primary-hover)] cursor-pointer"
               >
                 Approve &amp; Prepare
               </button>

@@ -1,8 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.RVAssistant" parent="android:Theme.Material.Light.NoActionBar">
+    <style name="Theme.RVAssistant" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/rv_canvas</item>
         <item name="android:statusBarColor">@color/rv_canvas</item>
         <item name="android:navigationBarColor">@color/rv_canvas</item>
-        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightStatusBar">false</item>
     </style>
 </resources>
