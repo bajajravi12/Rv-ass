@@ -24,6 +24,7 @@ class SettingsRepository(private val context: Context) {
         val BACKEND_URL = stringPreferencesKey("backend_base_url")
         val CONNECTION_MODE = stringPreferencesKey("connection_mode")
         val MODEL = stringPreferencesKey("model_id")
+        val CUSTOM_DIRECT_MODEL = stringPreferencesKey("custom_direct_model_id")
         val LANGUAGE = stringPreferencesKey("voice_language")
         val SPEECH_RATE = floatPreferencesKey("speech_rate")
         val WAKE_PHRASE = stringPreferencesKey("wake_phrase")
@@ -41,7 +42,8 @@ class SettingsRepository(private val context: Context) {
             backendBaseUrl = prefs[Keys.BACKEND_URL]?.takeIf { it.isNotBlank() }
                 ?: BuildConfig.DEFAULT_BACKEND_URL,
             connectionMode = ConnectionMode.fromCode(prefs[Keys.CONNECTION_MODE] ?: ConnectionMode.DIRECT_KEY.code),
-            model = GeminiModel.fromId(prefs[Keys.MODEL] ?: GeminiModel.FLASH_25.id),
+            model = GeminiModel.fromId(prefs[Keys.MODEL] ?: GeminiModel.HELIUM.id),
+            customDirectModelId = prefs[Keys.CUSTOM_DIRECT_MODEL].orEmpty(),
             language = VoiceLanguage.fromCode(prefs[Keys.LANGUAGE] ?: VoiceLanguage.HINGLISH.code),
             speechRate = (prefs[Keys.SPEECH_RATE] ?: 1.0f).coerceIn(0.7f, 1.5f),
             wakeWordPhrase = prefs[Keys.WAKE_PHRASE]?.takeIf { it.isNotBlank() } ?: "Hello RV",
@@ -61,7 +63,8 @@ class SettingsRepository(private val context: Context) {
                 backendBaseUrl = prefs[Keys.BACKEND_URL]?.takeIf { it.isNotBlank() }
                     ?: BuildConfig.DEFAULT_BACKEND_URL,
                 connectionMode = ConnectionMode.fromCode(prefs[Keys.CONNECTION_MODE] ?: ConnectionMode.DIRECT_KEY.code),
-                model = GeminiModel.fromId(prefs[Keys.MODEL] ?: GeminiModel.FLASH_25.id),
+                model = GeminiModel.fromId(prefs[Keys.MODEL] ?: GeminiModel.HELIUM.id),
+                customDirectModelId = prefs[Keys.CUSTOM_DIRECT_MODEL].orEmpty(),
                 language = VoiceLanguage.fromCode(prefs[Keys.LANGUAGE] ?: VoiceLanguage.HINGLISH.code),
                 speechRate = (prefs[Keys.SPEECH_RATE] ?: 1.0f).coerceIn(0.7f, 1.5f),
                 wakeWordPhrase = prefs[Keys.WAKE_PHRASE]?.takeIf { it.isNotBlank() } ?: "Hello RV",
@@ -77,6 +80,7 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.BACKEND_URL] = next.backendBaseUrl.trim().trimEnd('/')
             prefs[Keys.CONNECTION_MODE] = next.connectionMode.code
             prefs[Keys.MODEL] = next.model.id
+            prefs[Keys.CUSTOM_DIRECT_MODEL] = next.customDirectModelId.trim()
             prefs[Keys.LANGUAGE] = next.language.code
             prefs[Keys.SPEECH_RATE] = next.speechRate.coerceIn(0.7f, 1.5f)
             prefs[Keys.WAKE_PHRASE] = next.wakeWordPhrase.trim().ifBlank { "Hello RV" }

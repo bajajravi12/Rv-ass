@@ -9,6 +9,7 @@ import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.PowerManager
+import android.provider.Settings
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -98,6 +99,12 @@ class RvViewModel(application: Application) : AndroidViewModel(application) {
     private val _testingBackend = MutableStateFlow(false)
     val testingBackend: StateFlow<Boolean> = _testingBackend
 
+    private val _discoveredModels = MutableStateFlow<List<String>>(emptyList())
+    val discoveredModels: StateFlow<List<String>> = _discoveredModels
+
+    private val _discoveringModels = MutableStateFlow(false)
+    val discoveringModels: StateFlow<Boolean> = _discoveringModels
+
     private val _permRefreshTick = MutableStateFlow(0)
 
     val deviceStatus: StateFlow<DeviceStatus> = combine(
@@ -121,12 +128,18 @@ class RvViewModel(application: Application) : AndroidViewModel(application) {
         }
         val powerMgr = appContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
         val batteryOk = powerMgr?.isIgnoringBatteryOptimizations(appContext.packageName) ?: false
+        val overlayOk = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            Settings.canDrawOverlays(appContext)
+        } else {
+            true
+        }
         val fgLabel = RvAccessibilityService.instance?.getForegroundAppLabel()?.second.orEmpty()
             .ifBlank { fgPkg }
 
         DeviceStatus(
             micPermissionGranted = micGranted,
             notificationsGranted = notifGranted,
+            overlayGranted = overlayOk,
             accessibilityConnected = axConnected,
             foregroundPackage = fgPkg,
             foregroundAppLabel = fgLabel,
@@ -144,7 +157,12 @@ class RvViewModel(application: Application) : AndroidViewModel(application) {
         },
         onPartial = { partial -> _liveTranscript.value = partial },
         onRmsLevel = { rms -> _rmsLevel.value = rms },
-        onListeningChanged = { active -> _isListening.value = active },
+        onListeningChanged = { active ->
+            _isListening.value = active
+            if (!active && RvWakeWordService.isRunning.value && !emergencyStopped) {
+                sendWakeServiceAction(RvWakeWordService.ACTION_RESUME)
+            }
+        },
         onSpeakingChanged = { active -> _isSpeaking.value = active },
         onSpeechFinished = {
             if (settings.value.continuousMode && !emergencyStopped) {
@@ -159,9 +177,11 @@ class RvViewModel(application: Application) : AndroidViewModel(application) {
     private val wakeReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action == RvWakeWordService.ACTION_WAKE_TRIGGERED && !emergencyStopped) {
-                appendMessage(role = "assistant", text = "Haan, batao kya karna hai?")
-                if (settings.value.autoSpeak) voiceController.speak("Haan, batao kya karna hai?")
-                startListening()
+                val remainder = intent.getStringExtra(RvWakeWordService.EXTRA_WAKE_REMAINDER).orEmpty()
+                appendMessage(
+                    role = "assistant",
+                    text = if (remainder.isNotBlank()) "Heard wake command: \"$remainder\"" else "Haan, batao kya karna hai?"
+                )
             }
         }
     }
@@ -178,8 +198,44 @@ class RvViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             settings.collect { s ->
                 voiceController.configure(s.language.speechLocale, s.speechRate)
+                RvWakeWordService.wakePhrase = s.wakeWordPhrase
+                RvWakeWordService.wakeSensitivity = s.wakeWordSensitivity
             }
         }
+
+        // Keep wake word service active in background automatically once Mic permission is granted
+        val micGranted = ContextCompat.checkSelfPermission(
+            appContext,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        if (micGranted && !RvWakeWordService.isRunning.value) {
+            viewModelScope.launch {
+                val saved = settingsRepo.settingsFlow.first()
+                if (saved.wakeWordEnabled) {
+                    startWakeWordServiceInternal()
+                }
+            }
+        }
+    }
+
+    fun onMicPermissionGranted() {
+        refreshPermissions()
+        emergencyStopped = false
+        if (!RvWakeWordService.isRunning.value) {
+            startWakeWordServiceInternal()
+        }
+    }
+
+    private fun startWakeWordServiceInternal() {
+        val startIntent = Intent(appContext, RvWakeWordService::class.java)
+        runCatching { ContextCompat.startForegroundService(appContext, startIntent) }
+        updateSettings { it.copy(wakeWordEnabled = true) }
+    }
+
+    private fun sendWakeServiceAction(action: String) {
+        if (!RvWakeWordService.isRunning.value) return
+        val intent = Intent(appContext, RvWakeWordService::class.java).apply { this.action = action }
+        runCatching { appContext.startService(intent) }
     }
 
     fun refreshPermissions() {
@@ -209,6 +265,7 @@ class RvViewModel(application: Application) : AndroidViewModel(application) {
         }
         emergencyStopped = false
         _voiceError.value = null
+        sendWakeServiceAction(RvWakeWordService.ACTION_PAUSE)
         voiceController.configure(settings.value.language.speechLocale, settings.value.speechRate)
         voiceController.startListening()
     }
@@ -252,6 +309,7 @@ class RvViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             try {
                 val activeSettings = settingsRepo.settingsFlow.first()
+                val activeModelId = activeSettings.effectiveModelId()
                 val directApiKey = if (activeSettings.connectionMode == ConnectionMode.DIRECT_KEY) {
                     keyStore.getApiKey()
                 } else {
@@ -262,7 +320,7 @@ class RvViewModel(application: Application) : AndroidViewModel(application) {
                     directClient.sendTurn(
                         apiKey = directApiKey,
                         message = text,
-                        modelId = activeSettings.model.id,
+                        modelId = activeModelId,
                         languageCode = activeSettings.language.code,
                         screenContext = screenContext,
                         history = _messages.value.takeLast(6)
@@ -271,7 +329,7 @@ class RvViewModel(application: Application) : AndroidViewModel(application) {
                     backendClient.sendTurn(
                         baseUrl = activeSettings.backendBaseUrl,
                         message = text,
-                        modelId = activeSettings.model.id,
+                        modelId = activeModelId,
                         languageCode = activeSettings.language.code,
                         screenContext = screenContext,
                         history = _messages.value.takeLast(6)
@@ -287,6 +345,13 @@ class RvViewModel(application: Application) : AndroidViewModel(application) {
                         isError = true
                     )
                     return@launch
+                }
+
+                if (!turn.resolvedModel.isNullOrBlank() &&
+                    activeSettings.connectionMode == ConnectionMode.DIRECT_KEY &&
+                    turn.resolvedModel != activeSettings.customDirectModelId
+                ) {
+                    settingsRepo.update { it.copy(customDirectModelId = turn.resolvedModel) }
                 }
 
                 val actionRecords = mutableListOf<ActionRecord>()
@@ -396,16 +461,43 @@ class RvViewModel(application: Application) : AndroidViewModel(application) {
         _backendTest.value = null
     }
 
+    fun discoverAvailableModels() {
+        viewModelScope.launch {
+            _discoveringModels.value = true
+            try {
+                val key = keyStore.getApiKey()
+                val models = directClient.discoverGenerateContentModels(key)
+                _discoveredModels.value = models
+                if (models.isNotEmpty()) {
+                    val best = models.first()
+                    settingsRepo.update { it.copy(customDirectModelId = best) }
+                }
+            } finally {
+                _discoveringModels.value = false
+            }
+        }
+    }
+
     fun testBackendConnection() {
         viewModelScope.launch {
             _testingBackend.value = true
             try {
                 val s = settingsRepo.settingsFlow.first()
-                _backendTest.value = if (s.connectionMode == ConnectionMode.DIRECT_KEY) {
-                    directClient.testConnection(keyStore.getApiKey(), s.model.id)
+                val result = if (s.connectionMode == ConnectionMode.DIRECT_KEY) {
+                    val key = keyStore.getApiKey()
+                    val res = directClient.testConnection(key, s.effectiveModelId())
+                    if (res.ok && res.model.isNotBlank()) {
+                        settingsRepo.update { it.copy(customDirectModelId = res.model) }
+                    }
+                    // Refresh discovered list on failure or first run
+                    if (!res.ok || _discoveredModels.value.isEmpty()) {
+                        _discoveredModels.value = directClient.discoverGenerateContentModels(key)
+                    }
+                    res
                 } else {
                     backendClient.testConnection(s.backendBaseUrl, s.model.id)
                 }
+                _backendTest.value = result
             } finally {
                 _testingBackend.value = false
             }

@@ -54,9 +54,12 @@ fun SettingsScreen(
     apiKeySaved: Boolean,
     backendTest: BackendTestResult?,
     testingBackend: Boolean,
+    discoveredModels: List<String>,
+    discoveringModels: Boolean,
     onUpdate: ((AssistantSettings) -> AssistantSettings) -> Unit,
     onSaveApiKey: (String) -> Boolean,
     onClearApiKey: () -> Unit,
+    onDiscoverModels: () -> Unit,
     onTestBackend: () -> Unit,
     onClearHistory: () -> Unit
 ) {
@@ -85,8 +88,9 @@ fun SettingsScreen(
 
         // Connection Mode & Gemini Config Section
         item {
+            val activeDirectModel = settings.effectiveModelId()
             val modeModels = if (settings.connectionMode == ConnectionMode.DIRECT_KEY) {
-                listOf(GeminiModel.FLASH_25, GeminiModel.FLASH_25_LITE)
+                listOf(GeminiModel.HELIUM, GeminiModel.FLASH_LITE, GeminiModel.FLASH_25, GeminiModel.FLASH_25_LITE)
             } else {
                 listOf(GeminiModel.HELIUM, GeminiModel.FLASH_LITE)
             }
@@ -102,20 +106,11 @@ fun SettingsScreen(
                     ConnectionMode.entries.forEach { mode ->
                         OutlinedButton(
                             onClick = {
-                                val defaultModel = if (mode == ConnectionMode.DIRECT_KEY) {
-                                    GeminiModel.FLASH_25
-                                } else {
-                                    GeminiModel.HELIUM
-                                }
+                                val defaultModel = GeminiModel.HELIUM
                                 onUpdate { current ->
-                                    val keepModel = if (mode == ConnectionMode.DIRECT_KEY) {
-                                        current.model == GeminiModel.FLASH_25 || current.model == GeminiModel.FLASH_25_LITE
-                                    } else {
-                                        current.model == GeminiModel.HELIUM || current.model == GeminiModel.FLASH_LITE
-                                    }
                                     current.copy(
                                         connectionMode = mode,
-                                        model = if (keepModel) current.model else defaultModel
+                                        model = defaultModel
                                     )
                                 }
                             },
@@ -280,18 +275,62 @@ fun SettingsScreen(
                     }
 
                     HorizontalDivider(color = RvColors.BorderHairline)
-                    Text("Gemini Model", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = RvColors.TextSecondary)
-                    modeModels.forEach { m ->
-                        OutlinedButton(
-                            onClick = { onUpdate { it.copy(model = m) } },
-                            shape = RoundedCornerShape(8.dp),
-                            border = BorderStroke(1.dp, if (settings.model == m) RvColors.AccentPrimary else RvColors.BorderHairline),
-                            colors = ButtonDefaults.outlinedButtonColors(
-                                containerColor = if (settings.model == m) RvColors.AccentSoft else RvColors.Surface
-                            ),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(m.label, fontSize = 12.sp, color = if (settings.model == m) RvColors.AccentPrimary else RvColors.TextPrimary)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Gemini Model", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = RvColors.TextSecondary)
+                            Text("Active: $activeDirectModel", fontSize = 11.sp, color = RvColors.AccentPrimary)
+                        }
+                        if (settings.connectionMode == ConnectionMode.DIRECT_KEY && apiKeySaved) {
+                            OutlinedButton(
+                                onClick = onDiscoverModels,
+                                enabled = !discoveringModels,
+                                shape = RoundedCornerShape(8.dp)
+                            ) {
+                                Text(if (discoveringModels) "Checking..." else "Auto-detect", fontSize = 11.sp)
+                            }
+                        }
+                    }
+
+                    if (settings.connectionMode == ConnectionMode.DIRECT_KEY && discoveredModels.isNotEmpty()) {
+                        Text(
+                            "Models enabled on your API key:",
+                            fontSize = 11.sp,
+                            color = RvColors.SuccessPrimary
+                        )
+                        discoveredModels.take(6).forEach { modelId ->
+                            val selected = activeDirectModel == modelId
+                            OutlinedButton(
+                                onClick = { onUpdate { it.copy(customDirectModelId = modelId) } },
+                                shape = RoundedCornerShape(8.dp),
+                                border = BorderStroke(1.dp, if (selected) RvColors.AccentPrimary else RvColors.BorderHairline),
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    containerColor = if (selected) RvColors.AccentSoft else RvColors.Surface
+                                ),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(modelId, fontSize = 12.sp, color = if (selected) RvColors.AccentPrimary else RvColors.TextPrimary)
+                            }
+                        }
+                    } else {
+                        modeModels.forEach { m ->
+                            val selected = activeDirectModel == m.id
+                            OutlinedButton(
+                                onClick = {
+                                    onUpdate { it.copy(model = m, customDirectModelId = m.id) }
+                                },
+                                shape = RoundedCornerShape(8.dp),
+                                border = BorderStroke(1.dp, if (selected) RvColors.AccentPrimary else RvColors.BorderHairline),
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    containerColor = if (selected) RvColors.AccentSoft else RvColors.Surface
+                                ),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(m.label, fontSize = 12.sp, color = if (selected) RvColors.AccentPrimary else RvColors.TextPrimary)
+                            }
                         }
                     }
                 }

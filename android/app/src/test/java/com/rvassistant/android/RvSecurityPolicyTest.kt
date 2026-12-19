@@ -105,6 +105,13 @@ class RvSecurityPolicyTest {
         assertTrue(hi.matched)
         assertEquals("क्रोम खोलो", hi.remainder)
 
+        val shortRv = RvSecurityPolicy.matchWakeWord("RV YouTube kholo", "Hello RV", 0.7f)
+        assertTrue(shortRv.matched)
+        assertEquals("youtube kholo", shortRv.remainder)
+
+        val noFalse = RvSecurityPolicy.matchWakeWord("service is running fine", "Hello RV", 0.7f)
+        assertFalse(noFalse.matched)
+
         val miss = RvSecurityPolicy.matchWakeWord("What time is it", "Hello RV", 0.5f)
         assertFalse(miss.matched)
     }

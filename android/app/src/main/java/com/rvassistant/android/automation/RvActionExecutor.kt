@@ -345,10 +345,11 @@ class RvActionExecutor(
         query: String? = null,
         url: String? = null
     ): SearchResponse {
+        val modelId = settings.effectiveModelId()
         return if (settings.connectionMode == ConnectionMode.DIRECT_KEY) {
             directClient.searchOrSummarize(
                 apiKey = directApiKey,
-                modelId = settings.model.id,
+                modelId = modelId,
                 languageCode = settings.language.code,
                 query = query,
                 url = url
@@ -356,7 +357,7 @@ class RvActionExecutor(
         } else {
             backendClient.searchOrSummarize(
                 baseUrl = settings.backendBaseUrl,
-                modelId = settings.model.id,
+                modelId = modelId,
                 languageCode = settings.language.code,
                 query = query,
                 url = url

@@ -23,14 +23,14 @@ enum class ConnectionMode(val code: String, val label: String) {
 }
 
 enum class GeminiModel(val id: String, val label: String) {
-    FLASH_25("gemini-2.5-flash", "gemini-2.5-flash (Recommended · Tools & Search)"),
-    FLASH_25_LITE("gemini-2.5-flash-lite", "gemini-2.5-flash-lite (Fastest response)"),
-    HELIUM("gemini-helium", "gemini-helium (Backend proxy default)"),
-    FLASH_LITE("gemini-3.5-flash-lite", "gemini-3.5-flash-lite (Backend proxy fast)");
+    HELIUM("gemini-helium", "gemini-helium (Recommended · Tools & Search)"),
+    FLASH_LITE("gemini-3.5-flash-lite", "gemini-3.5-flash-lite (Fastest response)"),
+    FLASH_25("gemini-2.5-flash", "gemini-2.5-flash (Legacy fallback)"),
+    FLASH_25_LITE("gemini-2.5-flash-lite", "gemini-2.5-flash-lite (Legacy lite)");
 
     companion object {
         fun fromId(id: String): GeminiModel =
-            entries.firstOrNull { it.id == id } ?: FLASH_25
+            entries.firstOrNull { it.id == id } ?: HELIUM
     }
 }
 
@@ -99,7 +99,8 @@ data class BackendTestResult(
 data class AssistantSettings(
     val backendBaseUrl: String,
     val connectionMode: ConnectionMode = ConnectionMode.DIRECT_KEY,
-    val model: GeminiModel = GeminiModel.FLASH_25,
+    val model: GeminiModel = GeminiModel.HELIUM,
+    val customDirectModelId: String = "",
     val language: VoiceLanguage = VoiceLanguage.HINGLISH,
     val speechRate: Float = 1.0f,
     val wakeWordPhrase: String = "Hello RV",
@@ -110,7 +111,14 @@ data class AssistantSettings(
     val allowScreenRead: Boolean = false,
     val allowAccessibilityControl: Boolean = true,
     val confirmMessages: Boolean = true
-)
+) {
+    fun effectiveModelId(): String =
+        if (connectionMode == ConnectionMode.DIRECT_KEY && customDirectModelId.isNotBlank()) {
+            customDirectModelId.trim()
+        } else {
+            model.id
+        }
+}
 
 data class ScreenNodeSnapshot(
     val label: String,
@@ -124,12 +132,13 @@ data class ScreenNodeSnapshot(
 data class DeviceStatus(
     val micPermissionGranted: Boolean = false,
     val notificationsGranted: Boolean = false,
+    val overlayGranted: Boolean = false,
     val accessibilityConnected: Boolean = false,
     val foregroundPackage: String = "",
     val foregroundAppLabel: String = "",
     val batteryUnrestricted: Boolean = false,
     val wakeServiceRunning: Boolean = false,
-    val wakeEngineStatus: String = "Offline KWS model not bundled"
+    val wakeEngineStatus: String = "Mic permission required for wake word"
 )
 
 data class ActionOutcome(

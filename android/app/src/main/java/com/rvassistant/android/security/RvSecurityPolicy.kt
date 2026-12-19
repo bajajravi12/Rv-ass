@@ -364,10 +364,14 @@ object RvSecurityPolicy {
             "hello rv",
             "hey rv",
             "hi rv",
+            "ok rv",
+            "okay rv",
             "hello r v",
+            "rv assistant",
             "हेलो आरवी",
             "हे आरवी",
-            "हेलो आर वी"
+            "हेलो आर वी",
+            "आरवी"
         )
         if (sensitivity >= 0.75f) {
             variants.add("hello are we")
@@ -381,6 +385,13 @@ object RvSecurityPolicy {
                 val conf = if (variant == normPhrase) 1.0f else 0.85f
                 return WakeWordMatch(true, remainder, conf)
             }
+        }
+
+        // Standalone short wake trigger ("RV YouTube kholo" or "RV") without false-matching words like "service"
+        val shortMatch = Regex("^(?:rv|r v|arvi)(?:\\s+(.*))?$").find(normText)
+        if (shortMatch != null) {
+            val remainder = shortMatch.groupValues.getOrNull(1).orEmpty().trim()
+            return WakeWordMatch(true, remainder, 0.8f)
         }
         return WakeWordMatch(false, "", 0f)
     }

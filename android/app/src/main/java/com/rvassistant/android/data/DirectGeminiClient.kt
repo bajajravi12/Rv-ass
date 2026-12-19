@@ -34,14 +34,85 @@ class DirectGeminiClient {
     private fun nowStamp(): String =
         SimpleDateFormat("hh:mm a", Locale.getDefault()).format(Date())
 
+    private val PREFERRED_MODEL_ORDER = listOf(
+        "gemini-helium",
+        "gemini-3.5-flash-lite",
+        "gemini-2.5-flash",
+        "gemini-2.5-flash-lite",
+        "gemini-2.5-pro"
+    )
+
+    private val EXCLUDED_MODEL_KEYWORDS = listOf(
+        "embedding", "tts", "transcribe", "imagen", "image", "veo", "omni",
+        "lyria", "live", "audio", "decision", "genie", "robotics",
+        "computer-use", "deep-research", "aqa", "bisheng",
+        "gemini-1.5", "gemini-2.0", "gemini-pro"
+    )
+
     private fun resolveDirectModel(modelId: String): String =
-        when (modelId) {
-            "gemini-2.5-flash", "gemini-2.5-flash-lite" -> modelId
-            else -> "gemini-2.5-flash"
-        }
+        modelId.trim().removePrefix("models/").ifBlank { "gemini-helium" }
 
     private fun endpoint(modelId: String): String =
         "https://generativelanguage.googleapis.com/v1beta/models/${resolveDirectModel(modelId)}:generateContent"
+
+    /**
+     * Fetches real generateContent-capable text models enabled for THIS user's API key
+     * directly from Google's Gemini API (/v1beta/models).
+     */
+    suspend fun discoverGenerateContentModels(apiKey: String): List<String> =
+        withContext(Dispatchers.IO) {
+            val key = apiKey.trim()
+            if (key.isEmpty()) return@withContext emptyList()
+
+            val req = Request.Builder()
+                .url("https://generativelanguage.googleapis.com/v1beta/models?pageSize=100")
+                .addHeader("x-goog-api-key", key)
+                .get()
+                .build()
+
+            runCatching {
+                client.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) {
+                        emptyList()
+                    } else {
+                        val raw = resp.body?.string().orEmpty()
+                        val arr = JSONObject(raw).optJSONArray("models")
+                        if (arr == null) {
+                            emptyList()
+                        } else {
+                            val found = mutableListOf<String>()
+                            for (i in 0 until arr.length()) {
+                                val obj = arr.optJSONObject(i) ?: continue
+                                val name = obj.optString("name").removePrefix("models/").trim()
+                                if (name.isEmpty() || !name.startsWith("gemini")) continue
+                                val lower = name.lowercase()
+                                if (EXCLUDED_MODEL_KEYWORDS.any { lower.contains(it) }) continue
+                                val methods = obj.optJSONArray("supportedGenerationMethods") ?: continue
+                                var supportsGenerate = false
+                                for (j in 0 until methods.length()) {
+                                    if (methods.optString(j) == "generateContent") {
+                                        supportsGenerate = true
+                                        break
+                                    }
+                                }
+                                if (supportsGenerate) found.add(name)
+                            }
+                            found.distinct().sortedBy { id ->
+                                val prefIdx = PREFERRED_MODEL_ORDER.indexOf(id)
+                                when {
+                                    prefIdx >= 0 -> prefIdx
+                                    id.contains("flash-lite") -> 20
+                                    id.contains("flash") -> 30
+                                    id.contains("helium") -> 10
+                                    id.contains("pro") -> 50
+                                    else -> 99
+                                }
+                            }
+                        }
+                    }
+                }
+            }.getOrDefault(emptyList())
+        }
 
     private fun buildFunctionDeclarations(): JSONArray {
         fun tool(
@@ -193,7 +264,10 @@ class DirectGeminiClient {
         return when (code) {
             400 -> "Invalid request or API key format. ${apiMsg.take(140)}"
             401, 403 -> "Gemini API key rejected (HTTP $code). Verify key in Google AI Studio. ${apiMsg.take(120)}"
-            404 -> "Selected model not available for this API key (HTTP 404). Try gemini-2.5-flash."
+            404 -> {
+                val detail = apiMsg.take(160).ifBlank { "Model not found for this API key." }
+                "Model unavailable (HTTP 404): $detail"
+            }
             429 -> "Gemini API quota/rate limit reached (HTTP 429). Wait briefly and try again."
             else -> if (apiMsg.isNotBlank()) "HTTP $code: ${apiMsg.take(160)}" else "Gemini API returned HTTP $code."
         }
@@ -222,31 +296,72 @@ class DirectGeminiClient {
                 )
                 .toString()
 
-            val req = Request.Builder()
-                .url(endpoint(resolved))
+            fun buildReq(targetModel: String): Request = Request.Builder()
+                .url(endpoint(targetModel))
                 .addHeader("x-goog-api-key", key)
                 .post(body.toRequestBody(jsonMedia))
                 .build()
 
             try {
-                client.newCall(req).execute().use { resp ->
+                var activeModel = resolved
+                client.newCall(buildReq(activeModel)).execute().use { resp ->
                     val raw = resp.body?.string().orEmpty()
                     val latency = System.currentTimeMillis() - start
-                    if (!resp.isSuccessful) {
+                    if (resp.isSuccessful) {
+                        val text = extractReplyText(JSONObject(raw)).ifBlank { "RV Assistant connected." }
                         return@withContext BackendTestResult(
-                            ok = false,
-                            model = resolved,
+                            ok = true,
+                            model = activeModel,
                             latencyMs = latency,
-                            message = friendlyError(resp.code, raw),
+                            message = text,
                             timestamp = nowStamp()
                         )
                     }
-                    val text = extractReplyText(JSONObject(raw)).ifBlank { "RV Assistant connected." }
+
+                    // Auto-discover available models if the selected model returns HTTP 404
+                    if (resp.code == 404) {
+                        val discovered = discoverGenerateContentModels(key)
+                            .filterNot { it.equals(activeModel, ignoreCase = true) }
+                        for (candidate in discovered.take(3)) {
+                            val retryRes = runCatching {
+                                client.newCall(buildReq(candidate)).execute().use { r2 ->
+                                    val raw2 = r2.body?.string().orEmpty()
+                                    val lat2 = System.currentTimeMillis() - start
+                                    if (r2.isSuccessful) {
+                                        val t2 = extractReplyText(JSONObject(raw2)).ifBlank { "RV Assistant connected." }
+                                        BackendTestResult(
+                                            ok = true,
+                                            model = candidate,
+                                            latencyMs = lat2,
+                                            message = "$t2 (Auto-switched from $activeModel)",
+                                            timestamp = nowStamp()
+                                        )
+                                    } else {
+                                        null
+                                    }
+                                }
+                            }.getOrNull()
+                            if (retryRes != null) return@withContext retryRes
+                        }
+                        val availHint = if (discovered.isNotEmpty()) {
+                            " Available on your key: ${discovered.take(5).joinToString(", ")}."
+                        } else {
+                            ""
+                        }
+                        return@withContext BackendTestResult(
+                            ok = false,
+                            model = activeModel,
+                            latencyMs = latency,
+                            message = friendlyError(resp.code, raw) + availHint,
+                            timestamp = nowStamp()
+                        )
+                    }
+
                     BackendTestResult(
-                        ok = true,
-                        model = resolved,
+                        ok = false,
+                        model = activeModel,
                         latencyMs = latency,
-                        message = text,
+                        message = friendlyError(resp.code, raw),
                         timestamp = nowStamp()
                     )
                 }
@@ -301,22 +416,46 @@ class DirectGeminiClient {
             .put("tools", JSONArray().put(JSONObject().put("functionDeclarations", buildFunctionDeclarations())))
             .toString()
 
-        val req = Request.Builder()
-            .url(endpoint(modelId))
+        fun buildReq(targetModel: String): Request = Request.Builder()
+            .url(endpoint(targetModel))
             .addHeader("x-goog-api-key", key)
             .post(payload.toRequestBody(jsonMedia))
             .build()
 
+        val initialModel = resolveDirectModel(modelId)
         try {
-            client.newCall(req).execute().use { resp ->
+            client.newCall(buildReq(initialModel)).execute().use { resp ->
                 val raw = resp.body?.string().orEmpty()
-                if (!resp.isSuccessful) {
-                    return@withContext TurnResponse(ok = false, error = friendlyError(resp.code, raw))
+                if (resp.isSuccessful) {
+                    val json = JSONObject(raw)
+                    return@withContext TurnResponse(
+                        ok = true,
+                        reply = extractReplyText(json),
+                        toolCalls = extractFunctionCalls(json),
+                        resolvedModel = initialModel
+                    )
                 }
-                val json = JSONObject(raw)
-                val replyText = extractReplyText(json)
-                val calls = extractFunctionCalls(json)
-                TurnResponse(ok = true, reply = replyText, toolCalls = calls)
+                if (resp.code == 404) {
+                    val discovered = discoverGenerateContentModels(key)
+                        .filterNot { it.equals(initialModel, ignoreCase = true) }
+                    for (candidate in discovered.take(3)) {
+                        val fallback = runCatching {
+                            client.newCall(buildReq(candidate)).execute().use { r2 ->
+                                if (!r2.isSuccessful) return@use null
+                                val raw2 = r2.body?.string().orEmpty()
+                                val json2 = JSONObject(raw2)
+                                TurnResponse(
+                                    ok = true,
+                                    reply = extractReplyText(json2),
+                                    toolCalls = extractFunctionCalls(json2),
+                                    resolvedModel = candidate
+                                )
+                            }
+                        }.getOrNull()
+                        if (fallback != null) return@withContext fallback
+                    }
+                }
+                TurnResponse(ok = false, error = friendlyError(resp.code, raw))
             }
         } catch (e: Exception) {
             TurnResponse(
@@ -355,24 +494,43 @@ class DirectGeminiClient {
             .put("tools", JSONArray().put(JSONObject().put("google_search", JSONObject())))
             .toString()
 
-        val req = Request.Builder()
-            .url(endpoint(modelId))
+        fun buildReq(targetModel: String): Request = Request.Builder()
+            .url(endpoint(targetModel))
             .addHeader("x-goog-api-key", key)
             .post(payload.toRequestBody(jsonMedia))
             .build()
 
+        val initialModel = resolveDirectModel(modelId)
         try {
-            client.newCall(req).execute().use { resp ->
+            client.newCall(buildReq(initialModel)).execute().use { resp ->
                 val raw = resp.body?.string().orEmpty()
-                if (!resp.isSuccessful) {
-                    return@withContext SearchResponse(ok = false, error = friendlyError(resp.code, raw))
+                if (resp.isSuccessful) {
+                    val json = JSONObject(raw)
+                    return@withContext SearchResponse(
+                        ok = true,
+                        summary = extractReplyText(json),
+                        sources = extractGroundingSources(json)
+                    )
                 }
-                val json = JSONObject(raw)
-                SearchResponse(
-                    ok = true,
-                    summary = extractReplyText(json),
-                    sources = extractGroundingSources(json)
-                )
+                if (resp.code == 404) {
+                    val discovered = discoverGenerateContentModels(key)
+                        .filterNot { it.equals(initialModel, ignoreCase = true) }
+                    for (candidate in discovered.take(2)) {
+                        val fallback = runCatching {
+                            client.newCall(buildReq(candidate)).execute().use { r2 ->
+                                if (!r2.isSuccessful) return@use null
+                                val json2 = JSONObject(r2.body?.string().orEmpty())
+                                SearchResponse(
+                                    ok = true,
+                                    summary = extractReplyText(json2),
+                                    sources = extractGroundingSources(json2)
+                                )
+                            }
+                        }.getOrNull()
+                        if (fallback != null) return@withContext fallback
+                    }
+                }
+                SearchResponse(ok = false, error = friendlyError(resp.code, raw))
             }
         } catch (e: Exception) {
             SearchResponse(ok = false, error = "Search error: ${e.message}")

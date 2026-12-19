@@ -22,7 +22,8 @@ data class TurnResponse(
     val ok: Boolean,
     val reply: String = "",
     val toolCalls: List<ToolCall> = emptyList(),
-    val error: String? = null
+    val error: String? = null,
+    val resolvedModel: String? = null
 )
 
 data class SearchResponse(

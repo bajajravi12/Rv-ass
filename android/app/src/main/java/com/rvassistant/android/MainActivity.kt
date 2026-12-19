@@ -80,10 +80,18 @@ class MainActivity : ComponentActivity() {
                 val backendTest by viewModel.backendTest.collectAsState()
                 val testingBackend by viewModel.testingBackend.collectAsState()
                 val apiKeySaved by viewModel.apiKeySaved.collectAsState()
+                val discoveredModels by viewModel.discoveredModels.collectAsState()
+                val discoveringModels by viewModel.discoveringModels.collectAsState()
 
                 val micLauncher = rememberLauncherForActivityResult(
                     ActivityResultContracts.RequestPermission()
-                ) { viewModel.refreshPermissions() }
+                ) { granted ->
+                    if (granted) {
+                        viewModel.onMicPermissionGranted()
+                    } else {
+                        viewModel.refreshPermissions()
+                    }
+                }
 
                 val notifLauncher = rememberLauncherForActivityResult(
                     ActivityResultContracts.RequestPermission()
@@ -196,9 +204,12 @@ class MainActivity : ComponentActivity() {
                             apiKeySaved = apiKeySaved,
                             backendTest = backendTest,
                             testingBackend = testingBackend,
+                            discoveredModels = discoveredModels,
+                            discoveringModels = discoveringModels,
                             onUpdate = { transform -> viewModel.updateSettings(transform) },
                             onSaveApiKey = { rawKey -> viewModel.saveApiKey(rawKey) },
                             onClearApiKey = { viewModel.clearApiKey() },
+                            onDiscoverModels = { viewModel.discoverAvailableModels() },
                             onTestBackend = { viewModel.testBackendConnection() },
                             onClearHistory = { viewModel.clearHistory() }
                         )

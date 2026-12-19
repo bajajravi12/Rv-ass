@@ -104,6 +104,22 @@ fun PermissionsGuideScreen(
 
         item {
             PermissionCard(
+                title = "Floating Popup (Display over other apps)",
+                detail = "Shows the Hey-Google-style RV Assistant popup card at the top of any screen when you say \"Hello RV\" or \"RV\" in the background.",
+                granted = status.overlayGranted,
+                buttonLabel = if (status.overlayGranted) "Granted" else "Allow Popup",
+                onClick = {
+                    val intent = Intent(
+                        Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                        Uri.parse("package:${context.packageName}")
+                    )
+                    runCatching { context.startActivity(intent) }
+                }
+            )
+        }
+
+        item {
+            PermissionCard(
                 title = "Battery Optimization (Unrestricted)",
                 detail = "Helps reduce OS termination of RV Assistant during standby. Samsung, Xiaomi, Vivo, and Realme may still apply vendor battery restrictions.",
                 granted = status.batteryUnrestricted,
@@ -125,14 +141,14 @@ fun PermissionsGuideScreen(
             ) {
                 Column(modifier = Modifier.padding(14.dp)) {
                     Text(
-                        "Honest Wake-Word Status",
+                        "Background Wake-Word Status",
                         fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = RvColors.WarningPrimary
                     )
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        "Current state: ${status.wakeEngineStatus}. To enable true always-on offline \"Hello RV\" detection without burning Gemini API quota, bundle a Sherpa-ONNX KWS or openWakeWord TFLite model implementing OfflineWakeWordEngine.",
+                        "Current state: ${status.wakeEngineStatus}. Granting Mic permission auto-starts background wake standby. Because no dedicated offline .onnx model is bundled yet, Android's SpeechRecognizer loop is used (may show the mic dot and use extra battery).",
                         fontSize = 12.sp,
                         color = RvColors.TextPrimary
                     )
