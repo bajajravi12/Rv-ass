@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Minimalist geometric soundwave mark matching RV Assistant identity -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M34,44c2.2,0 4,1.8 4,4v12c0,2.2 -1.8,4 -4,4s-4,-1.8 -4,-4V48c0,-2.2 1.8,-4 4,-4z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M44,35c2.2,0 4,1.8 4,4v30c0,2.2 -1.8,4 -4,4s-4,-1.8 -4,-4V39c0,-2.2 1.8,-4 4,-4z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M54,28c2.2,0 4,1.8 4,4v44c0,2.2 -1.8,4 -4,4s-4,-1.8 -4,-4V32c0,-2.2 1.8,-4 4,-4z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M64,37c2.2,0 4,1.8 4,4v26c0,2.2 -1.8,4 -4,4s-4,-1.8 -4,-4V41c0,-2.2 1.8,-4 4,-4z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M74,45c2.2,0 4,1.8 4,4v10c0,2.2 -1.8,4 -4,4s-4,-1.8 -4,-4V49c0,-2.2 1.8,-4 4,-4z" />
+</vector>

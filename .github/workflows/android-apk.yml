@@ -1,0 +1,51 @@
+name: Build RV Assistant Android APK
+
+on:
+  push:
+    branches: [ main, master ]
+    paths:
+      - 'android/**'
+      - '.github/workflows/android-apk.yml'
+  workflow_dispatch:
+
+jobs:
+  build-android-apk:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: android
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android API 35 & Build Tools
+        run: |
+          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Set up Gradle 8.9
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Run Kotlin unit tests & build Debug APK
+        env:
+          RV_BACKEND_URL: ${{ vars.RV_BACKEND_URL || 'https://ais-pre-3hi2ucmpwom2dmivp5nwr4-50825492699.asia-east1.run.app' }}
+        run: |
+          gradle testDebugUnitTest assembleDebug --no-daemon
+
+      - name: Upload RV Assistant Debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: rv-assistant-debug-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 30

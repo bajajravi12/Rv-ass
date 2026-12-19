@@ -300,10 +300,10 @@ export default function App() {
               name: validation.action,
               args,
               status: 'executed',
-              summary: `Opened ${appLabel} in Android Action Preview.`,
+              summary: `Web preview only: opened ${appLabel} simulation (real device launch requires the native Android APK in /android/).`,
               timestamp: nowLabel(),
             });
-            speechNotes.push(`${appLabel} khol diya hai.`);
+            speechNotes.push(`${appLabel} web preview mein khola hai. Asli phone par launch karne ke liye native Android APK use karein.`);
             break;
           }
 
@@ -502,19 +502,32 @@ export default function App() {
             break;
           }
 
+          case 'enter_text': {
+            records.push({
+              id: call.id,
+              name: validation.action,
+              args,
+              status: 'blocked',
+              summary: 'Real text entry requires the native Android AccessibilityService inside the /android/ APK.',
+              timestamp: nowLabel(),
+            });
+            speechNotes.push('Real phone par text type karne ke liye native Android APK install karein.');
+            break;
+          }
+
           case 'scroll_screen': {
             const direction = String(args.direction || 'down');
-            if (direction === 'back') {
+            if (direction === 'back' || direction === 'home') {
               setDevice((prev) => ({
                 ...prev,
                 activeApp: 'home',
-                lastActionLabel: 'Navigated back to Home',
+                lastActionLabel: 'Preview navigated to Home',
               }));
             } else {
               setDevice((prev) => ({
                 ...prev,
                 scrollOffset: direction === 'down' ? prev.scrollOffset + 1 : Math.max(0, prev.scrollOffset - 1),
-                lastActionLabel: `Scrolled ${direction}`,
+                lastActionLabel: `Preview scrolled ${direction}`,
               }));
             }
             records.push({
@@ -522,9 +535,22 @@ export default function App() {
               name: validation.action,
               args,
               status: 'executed',
-              summary: `Executed scroll (${direction}).`,
+              summary: `Web preview only: scrolled (${direction}). Install /android/ APK for real device scrolling.`,
               timestamp: nowLabel(),
             });
+            break;
+          }
+
+          case 'get_foreground_app': {
+            records.push({
+              id: call.id,
+              name: validation.action,
+              args,
+              status: 'blocked',
+              summary: 'Browser tabs cannot detect the phone foreground app. Available in the native Android APK via AccessibilityService.',
+              timestamp: nowLabel(),
+            });
+            speechNotes.push('Browser se foreground app detect nahi ho sakta; iske liye native Android APK use karein.');
             break;
           }
 

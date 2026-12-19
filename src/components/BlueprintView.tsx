@@ -75,7 +75,7 @@ export function BlueprintView({ checklist, onCycleChecklistStatus }: BlueprintVi
               <span className="font-mono text-xs text-[var(--text-primary)]"> fundotinc/joyride</span>.
             </p>
             <p className="mt-2 rounded-lg border border-amber-200 bg-[var(--warning-soft)] px-3 py-2 text-xs text-[var(--warning-primary)]">
-              Environment limitation: this browser workspace does not contain Android SDK 37 or Gradle, so a compiled release APK cannot be produced inside this sandbox. Download the blueprint bundle below and run <span className="font-mono">./gradlew assembleRelease</span> on your Android SDK host or CI runner.
+              Real native Android source code is now implemented in <span className="font-mono">/android/</span> (Kotlin, Jetpack Compose, AccessibilityService, DataStore, OkHttp, JUnit tests) with CI APK workflow at <span className="font-mono">.github/workflows/android-apk.yml</span>. This sandbox has no JDK/Android SDK, so compile the APK via GitHub Actions or Android Studio.
             </p>
           </div>
           <button

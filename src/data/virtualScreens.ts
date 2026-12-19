@@ -91,6 +91,13 @@ export function getScreenNodes(state: VirtualDeviceState): AccessibilityNode[] {
         { id: 'gal-2', label: 'RV Architecture Diagram.jpg', role: 'list_item', description: 'Yesterday · Downloads' },
         { id: 'gal-3', label: 'Site Inspection Photo.jpg', role: 'list_item', description: 'Camera Roll' },
       ];
+    case 'telegram':
+      return [
+        { id: 'tg-heading', label: 'Telegram', role: 'heading' },
+        { id: 'tg-chat-1', label: 'Rajasthan JEN Updates Channel', role: 'list_item', description: 'Syllabus & exam notice PDF pinned' },
+        { id: 'tg-chat-2', label: 'Saved Messages', role: 'list_item', description: 'Personal notes & bookmarks' },
+        { id: 'tg-pass', label: 'Telegram 2FA Password', role: 'input', sensitive: true, value: 'hidden-secret', description: 'Protected password field' },
+      ];
     default:
       return [
         { id: `${state.activeApp}-title`, label: APP_TITLES[state.activeApp] || 'App', role: 'heading' },
@@ -104,6 +111,13 @@ export const APP_TITLES: Record<AndroidAppId, string> = {
   chrome: 'Chrome',
   whatsapp: 'WhatsApp',
   youtube: 'YouTube',
+  telegram: 'Telegram',
+  instagram: 'Instagram',
+  gmail: 'Gmail',
+  spotify: 'Spotify',
+  playstore: 'Play Store',
+  files: 'Files',
+  phone: 'Phone',
   settings: 'Settings',
   gallery: 'Gallery',
   camera: 'Camera',

@@ -36,7 +36,25 @@ const RV_TOOLS = [
       properties: {
         app: {
           type: 'string',
-          enum: ['home', 'chrome', 'whatsapp', 'youtube', 'settings', 'gallery', 'camera', 'maps', 'calculator', 'clock'],
+          enum: [
+            'home',
+            'chrome',
+            'whatsapp',
+            'youtube',
+            'telegram',
+            'instagram',
+            'gmail',
+            'spotify',
+            'playstore',
+            'files',
+            'phone',
+            'settings',
+            'gallery',
+            'camera',
+            'maps',
+            'calculator',
+            'clock',
+          ],
           description: 'Normalized Android app identifier.',
         },
       },
@@ -104,14 +122,36 @@ const RV_TOOLS = [
   },
   {
     type: 'function' as const,
-    name: 'scroll_screen',
-    description: 'Scroll the active Android screen up, down, or navigate back.',
+    name: 'enter_text',
+    description: 'Type text into a visible non-sensitive editable input field on the active Android screen.',
     parameters: {
       type: 'object',
       properties: {
-        direction: { type: 'string', enum: ['up', 'down', 'back'], description: 'Scroll or navigation direction.' },
+        field_label: { type: 'string', description: 'Optional visible hint or label of the target input field.' },
+        text: { type: 'string', description: 'Plain text to type into the field (never passwords or OTPs).' },
+      },
+      required: ['text'],
+    },
+  },
+  {
+    type: 'function' as const,
+    name: 'scroll_screen',
+    description: 'Scroll the active Android screen up, down, navigate back, or return home.',
+    parameters: {
+      type: 'object',
+      properties: {
+        direction: { type: 'string', enum: ['up', 'down', 'back', 'home'], description: 'Scroll or navigation direction.' },
       },
       required: ['direction'],
+    },
+  },
+  {
+    type: 'function' as const,
+    name: 'get_foreground_app',
+    description: 'Detect which Android application is currently in the foreground.',
+    parameters: {
+      type: 'object',
+      properties: {},
     },
   },
   {
@@ -152,7 +192,7 @@ function buildSystemInstruction(language: string, screenContext: string): string
     'You are RV Assistant, an independent Android voice assistant forked from Joyride and powered by Google Gemini.',
     langGuide,
     'Keep spoken replies crisp and helpful (1–3 short sentences) unless the user asks for a detailed summary.',
-    'When the user requests an Android action (open app, web search, YouTube search, open URL, read screen, tap button, scroll, summarize page, or prepare a WhatsApp message), invoke the matching structured tool immediately.',
+    'When the user requests an Android action (open app, web search, YouTube search, open URL, read screen, tap button, enter text, scroll/back/home, check foreground app, summarize page, or prepare a WhatsApp message), invoke the matching structured tool immediately.',
     'Never claim to execute arbitrary shell commands, bypass security/CAPTCHAs, read passwords/OTPs, or send messages without confirmation.',
     'Never fabricate URLs or pretend you are offline.',
     `Current virtual Android screen context (redacted for privacy): ${screenContext}`,

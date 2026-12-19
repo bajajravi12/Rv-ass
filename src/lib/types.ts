@@ -9,6 +9,13 @@ export type AndroidAppId =
   | 'chrome'
   | 'whatsapp'
   | 'youtube'
+  | 'telegram'
+  | 'instagram'
+  | 'gmail'
+  | 'spotify'
+  | 'playstore'
+  | 'files'
+  | 'phone'
   | 'settings'
   | 'gallery'
   | 'camera'
@@ -23,7 +30,9 @@ export type AllowedActionName =
   | 'open_url'
   | 'read_screen'
   | 'click_element'
+  | 'enter_text'
   | 'scroll_screen'
+  | 'get_foreground_app'
   | 'summarize_page'
   | 'prepare_message';
 

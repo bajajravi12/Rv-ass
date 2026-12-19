@@ -12,7 +12,9 @@ export const ALLOWED_ACTIONS: readonly AllowedActionName[] = [
   'open_url',
   'read_screen',
   'click_element',
+  'enter_text',
   'scroll_screen',
+  'get_foreground_app',
   'summarize_page',
   'prepare_message',
 ] as const;
@@ -40,6 +42,41 @@ export const ANDROID_APP_REGISTRY: Record<
     label: 'YouTube',
     packageName: 'com.google.android.youtube',
     aliases: ['youtube', 'you tube', 'yt', 'videos', 'यूट्यूब'],
+  },
+  telegram: {
+    label: 'Telegram',
+    packageName: 'org.telegram.messenger',
+    aliases: ['telegram', 'tg', 'tele', 'टेलीग्राम'],
+  },
+  instagram: {
+    label: 'Instagram',
+    packageName: 'com.instagram.android',
+    aliases: ['instagram', 'insta', 'ig', 'इंस्टाग्राम'],
+  },
+  gmail: {
+    label: 'Gmail',
+    packageName: 'com.google.android.gm',
+    aliases: ['gmail', 'email', 'mail', 'जीमेल', 'ईमेल'],
+  },
+  spotify: {
+    label: 'Spotify',
+    packageName: 'com.spotify.music',
+    aliases: ['spotify', 'music', 'songs', 'स्पॉटिफाई'],
+  },
+  playstore: {
+    label: 'Play Store',
+    packageName: 'com.android.vending',
+    aliases: ['play store', 'playstore', 'google play', 'store', 'प्ले स्टोर'],
+  },
+  files: {
+    label: 'Files',
+    packageName: 'com.google.android.apps.nbu.files',
+    aliases: ['files', 'file manager', 'my files', 'downloads', 'फाइल्स'],
+  },
+  phone: {
+    label: 'Phone',
+    packageName: 'com.google.android.dialer',
+    aliases: ['phone', 'dialer', 'call', 'calls', 'फोन'],
   },
   settings: {
     label: 'Settings',
@@ -196,10 +233,14 @@ export function validateToolAction(
     case 'open_app': {
       const appId = resolveAndroidApp(args.app ?? args.app_name);
       if (!appId) {
+        const supported = Object.entries(ANDROID_APP_REGISTRY)
+          .filter(([id]) => id !== 'home')
+          .map(([, entry]) => entry.label)
+          .join(', ');
         return {
           valid: false,
           action,
-          reason: `Unsupported app "${String(args.app ?? args.app_name ?? '')}". Allowed: Chrome, WhatsApp, YouTube, Settings, Gallery, Camera, Maps, Calculator, Clock.`,
+          reason: `Unsupported app "${String(args.app ?? args.app_name ?? '')}". Allowed: ${supported}.`,
         };
       }
       return {
@@ -288,6 +329,34 @@ export function validateToolAction(
       };
     }
 
+    case 'enter_text': {
+      if (!permissions.accessibility) {
+        return {
+          valid: false,
+          action,
+          requiresPermission: 'accessibility',
+          reason: 'Accessibility permission is disabled. Enable RV Controls before entering text.',
+        };
+      }
+      const text = cleanText(args.text, 500);
+      const fieldLabel = typeof args.field_label === 'string' ? args.field_label.trim() : '';
+      if (!text) {
+        return { valid: false, action, reason: 'Text input must be 1–500 characters.' };
+      }
+      if (fieldLabel && isSensitiveField(fieldLabel)) {
+        return {
+          valid: false,
+          action,
+          reason: `Refused to type into sensitive field "${fieldLabel}". Passwords, OTPs, and PINs require direct user input.`,
+        };
+      }
+      return {
+        valid: true,
+        action,
+        normalizedArgs: { text, fieldLabel },
+      };
+    }
+
     case 'scroll_screen': {
       if (!permissions.accessibility) {
         return {
@@ -298,13 +367,21 @@ export function validateToolAction(
         };
       }
       const direction = typeof args.direction === 'string' ? args.direction.toLowerCase().trim() : 'down';
-      if (direction !== 'up' && direction !== 'down' && direction !== 'back') {
-        return { valid: false, action, reason: 'Scroll direction must be "up", "down", or "back".' };
+      if (direction !== 'up' && direction !== 'down' && direction !== 'back' && direction !== 'home') {
+        return { valid: false, action, reason: 'Scroll direction must be "up", "down", "back", or "home".' };
       }
       return {
         valid: true,
         action,
         normalizedArgs: { direction },
+      };
+    }
+
+    case 'get_foreground_app': {
+      return {
+        valid: true,
+        action,
+        normalizedArgs: {},
       };
     }
 

@@ -350,7 +350,7 @@ export function AssistantView({
                 type="text"
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
-                placeholder="Type Hindi, English, or Hinglish command..."
+                placeholder="Type command in Hindi / English..."
                 disabled={isThinking}
                 className="min-h-[42px] flex-1 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3.5 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent-primary)] focus:bg-white focus:outline-none"
               />

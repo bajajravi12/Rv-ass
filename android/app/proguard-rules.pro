@@ -1,0 +1,5 @@
+-keepattributes *Annotation*
+-keep class com.rvassistant.android.model.** { *; }
+-keep class com.rvassistant.android.security.** { *; }
+-dontwarn okhttp3.**
+-dontwarn okio.**

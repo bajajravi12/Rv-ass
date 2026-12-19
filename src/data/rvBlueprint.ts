@@ -92,6 +92,13 @@ class RvActionEngine(
         "chrome" to "com.android.chrome",
         "whatsapp" to "com.whatsapp",
         "youtube" to "com.google.android.youtube",
+        "telegram" to "org.telegram.messenger",
+        "instagram" to "com.instagram.android",
+        "gmail" to "com.google.android.gm",
+        "spotify" to "com.spotify.music",
+        "playstore" to "com.android.vending",
+        "files" to "com.google.android.apps.nbu.files",
+        "phone" to "com.google.android.dialer",
         "settings" to "com.android.settings",
         "gallery" to "com.google.android.apps.photos",
         "camera" to "com.android.camera2",
@@ -361,6 +368,160 @@ class RvAccessibilityService : AccessibilityService() {
             "up" -> ActionOutcome(root.performAction(AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD), "executed", "Scrolled up.")
             else -> ActionOutcome(root.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD), "executed", "Scrolled down.")
         }
+    }
+}`,
+  },
+  {
+    id: 'wake-word-service-kt',
+    filename: 'RvWakeWordService.kt',
+    targetPath: 'app/src/main/java/com/rvassistant/android/voice/RvWakeWordService.kt',
+    language: 'kotlin',
+    phase: 'Phase 5 · Offline Background Wake Word',
+    summary: 'Foreground Microphone Service starter with visible Stop notification and pluggable offline KWS engine interface (Sherpa-ONNX / openWakeWord) — zero Gemini calls while listening.',
+    content: `package com.rvassistant.android.voice
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.media.AudioFormat
+import android.media.AudioRecord
+import android.media.MediaRecorder
+import android.os.Build
+import android.os.IBinder
+import androidx.core.app.NotificationCompat
+import java.util.concurrent.atomic.AtomicBoolean
+
+/**
+ * Plug in an offline keyword-spotting engine (e.g., Sherpa-ONNX KWS or openWakeWord TFLite)
+ * implementing this interface. Never stream idle microphone audio to Gemini API.
+ */
+interface OfflineWakeWordEngine {
+    fun processFrame(pcm16: ShortArray, readCount: Int): Boolean
+    fun release()
+}
+
+class RvWakeWordService : Service() {
+
+    companion object {
+        const val CHANNEL_ID = "rv_wake_word_channel"
+        const val NOTIFICATION_ID = 4101
+        const val ACTION_STOP = "com.rvassistant.android.ACTION_STOP_WAKE_WORD"
+        private const val SAMPLE_RATE = 16000
+        private const val FRAME_SIZE = 1280 // 80ms @ 16kHz
+    }
+
+    private val running = AtomicBoolean(false)
+    private var worker: Thread? = null
+    private var recorder: AudioRecord? = null
+    private var engine: OfflineWakeWordEngine? = null
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_STOP) {
+            stopListeningAndSelf()
+            return START_NOT_STICKY
+        }
+
+        ensureChannel()
+        val notification = buildNotification()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(
+                NOTIFICATION_ID,
+                notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+            )
+        } else {
+            startForeground(NOTIFICATION_ID, notification)
+        }
+
+        if (running.compareAndSet(false, true)) {
+            startCaptureLoop()
+        }
+        return START_STICKY
+    }
+
+    private fun startCaptureLoop() {
+        val minBuf = AudioRecord.getMinBufferSize(
+            SAMPLE_RATE,
+            AudioFormat.CHANNEL_IN_MONO,
+            AudioFormat.ENCODING_PCM_16BIT
+        ).coerceAtLeast(FRAME_SIZE * 2)
+
+        recorder = AudioRecord(
+            MediaRecorder.AudioSource.VOICE_RECOGNITION,
+            SAMPLE_RATE,
+            AudioFormat.CHANNEL_IN_MONO,
+            AudioFormat.ENCODING_PCM_16BIT,
+            minBuf
+        )
+
+        // Attach Sherpa-ONNX / openWakeWord model instance before shipping APK.
+        // Without a bundled KWS model, this loop stays idle and does not wake on voice.
+        recorder?.startRecording()
+        worker = Thread {
+            val buffer = ShortArray(FRAME_SIZE)
+            while (running.get()) {
+                val read = recorder?.read(buffer, 0, buffer.size) ?: -1
+                if (read > 0 && engine?.processFrame(buffer, read) == true) {
+                    // Broadcast wake trigger to MainActivity / RvVoiceManager
+                    sendBroadcast(Intent("com.rvassistant.android.WAKE_TRIGGERED").setPackage(packageName))
+                }
+            }
+        }.apply {
+            name = "rv-kws-loop"
+            isDaemon = true
+            start()
+        }
+    }
+
+    private fun stopListeningAndSelf() {
+        running.set(false)
+        try { recorder?.stop() } catch (_: Exception) {}
+        recorder?.release()
+        recorder = null
+        worker?.interrupt()
+        worker = null
+        engine?.release()
+        engine = null
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    override fun onDestroy() {
+        stopListeningAndSelf()
+        super.onDestroy()
+    }
+
+    private fun ensureChannel() {
+        val mgr = getSystemService(NotificationManager::class.java)
+        val channel = NotificationChannel(
+            CHANNEL_ID,
+            "RV Assistant Wake Word",
+            NotificationManager.IMPORTANCE_LOW
+        )
+        mgr.createNotificationChannel(channel)
+    }
+
+    private fun buildNotification(): Notification {
+        val stopIntent = Intent(this, RvWakeWordService::class.java).apply { action = ACTION_STOP }
+        val stopPending = PendingIntent.getService(
+            this,
+            0,
+            stopIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setContentTitle("RV Assistant listening")
+            .setContentText("Offline wake word active — zero cloud calls while idle")
+            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+            .setOngoing(true)
+            .addAction(0, "Stop", stopPending)
+            .build()
     }
 }`,
   },

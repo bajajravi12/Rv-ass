@@ -1,0 +1,350 @@
+package com.rvassistant.android.security
+
+import java.net.URI
+import java.net.URLEncoder
+import java.nio.charset.StandardCharsets
+
+data class AppEntry(
+    val id: String,
+    val label: String,
+    val packageName: String,
+    val aliases: List<String>
+)
+
+data class ValidationOutcome(
+    val valid: Boolean,
+    val action: String? = null,
+    val requiresPermission: String? = null,
+    val requiresConfirmation: Boolean = false,
+    val reason: String? = null
+)
+
+data class WakeWordMatch(
+    val matched: Boolean,
+    val remainder: String,
+    val confidence: Float
+)
+
+/**
+ * Pure Kotlin security & validation layer (JVM unit-testable without Android SDK).
+ * Preserves fundotinc/joyride SkydiveEditor.sensitive() mask flags (0x81, 0x91, 0xe1, 0x12).
+ */
+object RvSecurityPolicy {
+
+    val ALLOWED_ACTIONS: Set<String> = setOf(
+        "open_app",
+        "web_search",
+        "youtube_search",
+        "open_url",
+        "read_screen",
+        "click_element",
+        "enter_text",
+        "scroll_screen",
+        "get_foreground_app",
+        "summarize_page",
+        "prepare_message"
+    )
+
+    val APP_REGISTRY: List<AppEntry> = listOf(
+        AppEntry("chrome", "Chrome", "com.android.chrome", listOf("chrome", "browser", "google chrome", "web", "क्रोम", "ब्राउज़र")),
+        AppEntry("whatsapp", "WhatsApp", "com.whatsapp", listOf("whatsapp", "whats app", "wa", "व्हाट्सएप", "व्हाट्सऐप")),
+        AppEntry("youtube", "YouTube", "com.google.android.youtube", listOf("youtube", "you tube", "yt", "यूट्यूब")),
+        AppEntry("telegram", "Telegram", "org.telegram.messenger", listOf("telegram", "tg", "tele", "टेलीग्राम")),
+        AppEntry("instagram", "Instagram", "com.instagram.android", listOf("instagram", "insta", "ig", "इंस्टाग्राम")),
+        AppEntry("gmail", "Gmail", "com.google.android.gm", listOf("gmail", "email", "mail", "जीमेल", "ईमेल")),
+        AppEntry("spotify", "Spotify", "com.spotify.music", listOf("spotify", "music", "songs", "स्पॉटिफाई")),
+        AppEntry("playstore", "Play Store", "com.android.vending", listOf("play store", "playstore", "google play", "store", "प्ले स्टोर")),
+        AppEntry("files", "Files", "com.google.android.apps.nbu.files", listOf("files", "file manager", "my files", "downloads", "फाइल्स")),
+        AppEntry("phone", "Phone", "com.google.android.dialer", listOf("phone", "dialer", "call", "calls", "फोन")),
+        AppEntry("settings", "Settings", "com.android.settings", listOf("settings", "setting", "preferences", "सेटिंग", "सेटिंग्स")),
+        AppEntry("gallery", "Gallery", "com.google.android.apps.photos", listOf("gallery", "photos", "pictures", "album", "गैलरी", "फोटो")),
+        AppEntry("camera", "Camera", "com.android.camera2", listOf("camera", "cam", "कैमरा")),
+        AppEntry("maps", "Maps", "com.google.android.apps.maps", listOf("maps", "google maps", "navigation", "मैप्स", "नक्शा")),
+        AppEntry("calculator", "Calculator", "com.google.android.calculator", listOf("calculator", "calc", "कैलकुलेटर")),
+        AppEntry("clock", "Clock", "com.google.android.deskclock", listOf("clock", "alarm", "timer", "घड़ी", "अलार्म"))
+    )
+
+    // Exact InputType class|variation flags preserved from Joyride SkydiveEditor.kt
+    private val JOYRIDE_PASSWORD_INPUT_MASKS: Set<Int> = setOf(0x81, 0x91, 0xe1, 0x12)
+    private const val INPUT_TYPE_MASK_CLASS = 0x0000000f
+    private const val INPUT_TYPE_MASK_VARIATION = 0x00000ff0
+
+    private val SENSITIVE_LABEL_REGEX = Regex(
+        "password|passcode|\\botp\\b|\\bpin\\b|\\bcvv\\b|card\\s*number|bank\\s*account|upi\\s*pin|secret\\s*key|api\\s*key",
+        RegexOption.IGNORE_CASE
+    )
+
+    private val PRIVATE_HOST_REGEXES = listOf(
+        Regex("^localhost$", RegexOption.IGNORE_CASE),
+        Regex("^127\\."),
+        Regex("^10\\."),
+        Regex("^192\\.168\\."),
+        Regex("^169\\.254\\."),
+        Regex("^172\\.(1[6-9]|2\\d|3[0-1])\\."),
+        Regex("^0\\."),
+        Regex("^\\[::1\\]$"),
+        Regex("\\.local$", RegexOption.IGNORE_CASE)
+    )
+
+    fun resolveApp(rawName: String?): AppEntry? {
+        val cleaned = rawName?.trim()?.lowercase().orEmpty()
+        if (cleaned.isEmpty()) return null
+        return APP_REGISTRY.firstOrNull { entry ->
+            cleaned == entry.id ||
+                cleaned == entry.packageName.lowercase() ||
+                entry.aliases.contains(cleaned)
+        }
+    }
+
+    fun isSensitiveField(label: String, isPassword: Boolean = false, inputType: Int = 0): Boolean {
+        if (isPassword) return true
+        val mask = inputType and (INPUT_TYPE_MASK_CLASS or INPUT_TYPE_MASK_VARIATION)
+        if (mask in JOYRIDE_PASSWORD_INPUT_MASKS) return true
+        return SENSITIVE_LABEL_REGEX.containsMatchIn(label)
+    }
+
+    fun redactValue(label: String, rawValue: String, isPassword: Boolean = false, inputType: Int = 0): String {
+        return if (isSensitiveField(label, isPassword, inputType)) {
+            "[REDACTED — sensitive field protected]"
+        } else {
+            rawValue
+        }
+    }
+
+    fun validateHttpsUrl(rawUrl: String?, allowLoopbackForBackend: Boolean = false): Pair<Boolean, String> {
+        val trimmed = rawUrl?.trim().orEmpty()
+        if (trimmed.isEmpty()) return false to "URL must be non-empty."
+        if (trimmed.length > 1024) return false to "URL exceeds 1024 character limit."
+
+        val uri = try {
+            URI(trimmed)
+        } catch (_: Exception) {
+            return false to "URL format is invalid."
+        }
+
+        val scheme = uri.scheme?.lowercase().orEmpty()
+        val host = uri.host?.lowercase().orEmpty()
+        if (host.isEmpty()) return false to "URL host is missing."
+
+        val isLoopback = host == "127.0.0.1" || host == "localhost" || host == "10.0.2.2"
+        if (allowLoopbackForBackend && isLoopback && (scheme == "http" || scheme == "https")) {
+            return true to trimmed
+        }
+
+        if (scheme != "https") {
+            return false to "Only https:// URLs are permitted (blocked \"$scheme:\")."
+        }
+        if (PRIVATE_HOST_REGEXES.any { it.containsMatchIn(host) }) {
+            return false to "Private or local host \"$host\" is blocked."
+        }
+        return true to trimmed
+    }
+
+    fun validateToolCall(
+        rawName: String,
+        args: Map<String, Any?>,
+        screenReadAllowed: Boolean,
+        accessibilityAllowed: Boolean
+    ): ValidationOutcome {
+        val name = rawName.trim()
+        if (name !in ALLOWED_ACTIONS) {
+            return ValidationOutcome(
+                valid = false,
+                reason = "Action \"$name\" is not in the RV Assistant allowlist."
+            )
+        }
+
+        return when (name) {
+            "open_app" -> {
+                val appArg = (args["app"] ?: args["app_name"])?.toString()
+                if (appArg.equals("home", ignoreCase = true)) {
+                    ValidationOutcome(valid = true, action = name)
+                } else if (resolveApp(appArg) == null) {
+                    val allowed = APP_REGISTRY.joinToString(", ") { it.label }
+                    ValidationOutcome(
+                        valid = false,
+                        action = name,
+                        reason = "Unsupported app \"${appArg.orEmpty()}\". Allowed: $allowed."
+                    )
+                } else {
+                    ValidationOutcome(valid = true, action = name)
+                }
+            }
+
+            "web_search", "youtube_search" -> {
+                val query = args["query"]?.toString()?.trim().orEmpty()
+                if (query.isEmpty() || query.length > 240) {
+                    ValidationOutcome(valid = false, action = name, reason = "Search query must be 1–240 characters.")
+                } else {
+                    ValidationOutcome(valid = true, action = name)
+                }
+            }
+
+            "open_url" -> {
+                val (ok, detail) = validateHttpsUrl(args["url"]?.toString())
+                if (!ok) ValidationOutcome(valid = false, action = name, reason = detail)
+                else ValidationOutcome(valid = true, action = name)
+            }
+
+            "read_screen" -> {
+                if (!screenReadAllowed) {
+                    ValidationOutcome(
+                        valid = false,
+                        action = name,
+                        requiresPermission = "screen_read",
+                        reason = "Screen reading consent is disabled. Enable it in Settings first."
+                    )
+                } else {
+                    ValidationOutcome(valid = true, action = name)
+                }
+            }
+
+            "click_element" -> {
+                if (!accessibilityAllowed) {
+                    ValidationOutcome(
+                        valid = false,
+                        action = name,
+                        requiresPermission = "accessibility",
+                        reason = "Accessibility controls are disabled in Settings."
+                    )
+                } else {
+                    val label = (args["label"] ?: args["element_label"])?.toString()?.trim().orEmpty()
+                    if (label.isEmpty() || label.length > 120) {
+                        ValidationOutcome(valid = false, action = name, reason = "Element label must be 1–120 characters.")
+                    } else if (isSensitiveField(label)) {
+                        ValidationOutcome(
+                            valid = false,
+                            action = name,
+                            reason = "Refused to tap sensitive element \"$label\"."
+                        )
+                    } else {
+                        ValidationOutcome(valid = true, action = name)
+                    }
+                }
+            }
+
+            "enter_text" -> {
+                if (!accessibilityAllowed) {
+                    ValidationOutcome(
+                        valid = false,
+                        action = name,
+                        requiresPermission = "accessibility",
+                        reason = "Accessibility controls are disabled in Settings."
+                    )
+                } else {
+                    val text = args["text"]?.toString()?.trim().orEmpty()
+                    val field = args["field_label"]?.toString()?.trim().orEmpty()
+                    if (text.isEmpty() || text.length > 500) {
+                        ValidationOutcome(valid = false, action = name, reason = "Text must be 1–500 characters.")
+                    } else if (field.isNotEmpty() && isSensitiveField(field)) {
+                        ValidationOutcome(
+                            valid = false,
+                            action = name,
+                            reason = "Refused to type into sensitive field \"$field\"."
+                        )
+                    } else {
+                        ValidationOutcome(valid = true, action = name)
+                    }
+                }
+            }
+
+            "scroll_screen" -> {
+                if (!accessibilityAllowed) {
+                    ValidationOutcome(
+                        valid = false,
+                        action = name,
+                        requiresPermission = "accessibility",
+                        reason = "Accessibility controls are disabled in Settings."
+                    )
+                } else {
+                    val dir = args["direction"]?.toString()?.lowercase()?.trim() ?: "down"
+                    if (dir !in setOf("up", "down", "back", "home")) {
+                        ValidationOutcome(valid = false, action = name, reason = "Direction must be up, down, back, or home.")
+                    } else {
+                        ValidationOutcome(valid = true, action = name)
+                    }
+                }
+            }
+
+            "get_foreground_app" -> ValidationOutcome(valid = true, action = name)
+
+            "summarize_page" -> {
+                val url = args["url"]?.toString()?.trim().orEmpty()
+                if (url.isNotEmpty()) {
+                    val (ok, detail) = validateHttpsUrl(url)
+                    if (!ok) ValidationOutcome(valid = false, action = name, reason = detail)
+                    else ValidationOutcome(valid = true, action = name)
+                } else if (!screenReadAllowed) {
+                    ValidationOutcome(
+                        valid = false,
+                        action = name,
+                        requiresPermission = "screen_read",
+                        reason = "Screen reading consent is disabled in Settings."
+                    )
+                } else {
+                    ValidationOutcome(valid = true, action = name)
+                }
+            }
+
+            "prepare_message" -> {
+                val recipient = args["recipient"]?.toString()?.trim().orEmpty()
+                val message = args["message"]?.toString()?.trim().orEmpty()
+                if (recipient.isEmpty() || message.isEmpty() || message.length > 500) {
+                    ValidationOutcome(
+                        valid = false,
+                        action = name,
+                        reason = "Message draft requires a recipient and text (1–500 chars)."
+                    )
+                } else {
+                    ValidationOutcome(valid = true, action = name, requiresConfirmation = true)
+                }
+            }
+
+            else -> ValidationOutcome(valid = false, reason = "Action blocked.")
+        }
+    }
+
+    fun matchWakeWord(transcript: String, wakePhrase: String = "Hello RV", sensitivity: Float = 0.7f): WakeWordMatch {
+        val normText = transcript.trim().lowercase().replace(Regex("[.,!?।]+"), " ").replace(Regex("\\s+"), " ")
+        val normPhrase = wakePhrase.trim().lowercase().replace(Regex("[.,!?।]+"), " ").replace(Regex("\\s+"), " ")
+        if (normText.isEmpty() || normPhrase.isEmpty()) {
+            return WakeWordMatch(false, "", 0f)
+        }
+
+        val variants = linkedSetOf(
+            normPhrase,
+            normPhrase.replace(Regex("\\brv\\b"), "r v"),
+            normPhrase.replace(Regex("\\brv\\b"), "arvi"),
+            "hello rv",
+            "hey rv",
+            "hi rv",
+            "hello r v",
+            "हेलो आरवी",
+            "हे आरवी",
+            "हेलो आर वी"
+        )
+        if (sensitivity >= 0.75f) {
+            variants.add("hello are we")
+            variants.add("hello rbi")
+        }
+
+        for (variant in variants) {
+            val idx = normText.indexOf(variant)
+            if (idx >= 0) {
+                val remainder = normText.substring(idx + variant.length).trim()
+                val conf = if (variant == normPhrase) 1.0f else 0.85f
+                return WakeWordMatch(true, remainder, conf)
+            }
+        }
+        return WakeWordMatch(false, "", 0f)
+    }
+
+    fun buildGoogleSearchUrl(query: String): String =
+        "https://www.google.com/search?q=" + URLEncoder.encode(query.trim(), StandardCharsets.UTF_8.name())
+
+    fun buildYouTubeSearchUrl(query: String): String =
+        "https://www.youtube.com/results?search_query=" + URLEncoder.encode(query.trim(), StandardCharsets.UTF_8.name())
+
+    fun buildWhatsAppDraftUrl(message: String): String =
+        "https://wa.me/?text=" + URLEncoder.encode(message.trim(), StandardCharsets.UTF_8.name())
+}

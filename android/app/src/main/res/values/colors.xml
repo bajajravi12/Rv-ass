@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="rv_canvas">#F6F7F9</color>
+    <color name="rv_accent">#1D4ED8</color>
+    <color name="rv_accent_dark">#1E40AF</color>
+    <color name="rv_danger">#DC2626</color>
+</resources>

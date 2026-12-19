@@ -6,15 +6,21 @@ import {
   ExternalLink,
   Eye,
   EyeOff,
+  FolderOpen,
   Globe,
   Home,
   Image as ImageIcon,
   Lock,
+  Mail,
   MapPin,
   MessageSquare,
+  Music,
+  Phone,
   PlaySquare,
+  Send,
   Settings as SettingsIcon,
   ShieldCheck,
+  ShoppingBag,
 } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { APP_TITLES, getScreenNodes } from '../data/virtualScreens';
@@ -35,6 +41,13 @@ const APP_ICONS: Record<AndroidAppId, ReactNode> = {
   chrome: <Globe className="h-4 w-4" />,
   whatsapp: <MessageSquare className="h-4 w-4" />,
   youtube: <PlaySquare className="h-4 w-4" />,
+  telegram: <Send className="h-4 w-4" />,
+  instagram: <Camera className="h-4 w-4" />,
+  gmail: <Mail className="h-4 w-4" />,
+  spotify: <Music className="h-4 w-4" />,
+  playstore: <ShoppingBag className="h-4 w-4" />,
+  files: <FolderOpen className="h-4 w-4" />,
+  phone: <Phone className="h-4 w-4" />,
   settings: <SettingsIcon className="h-4 w-4" />,
   gallery: <ImageIcon className="h-4 w-4" />,
   camera: <Camera className="h-4 w-4" />,
@@ -58,10 +71,10 @@ export function VirtualAndroid({
       <div className="mb-3 flex items-center justify-between gap-2">
         <div>
           <h2 className="font-display text-sm font-semibold text-[var(--text-primary)]">
-            Android Action Preview
+            Web Preview (Simulated)
           </h2>
           <p className="text-xs text-[var(--text-muted)]">
-            {APP_TITLES[device.activeApp]} · Simulated device viewport
+            {APP_TITLES[device.activeApp]} · Not controlling your real phone
           </p>
         </div>
         <button

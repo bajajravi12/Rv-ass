@@ -23,8 +23,20 @@ test('resolveAndroidApp matches English, Hindi, and package names', () => {
   assert.equal(resolveAndroidApp('क्रोम'), 'chrome');
   assert.equal(resolveAndroidApp('com.whatsapp'), 'whatsapp');
   assert.equal(resolveAndroidApp('यूट्यूब'), 'youtube');
+  assert.equal(resolveAndroidApp('Telegram'), 'telegram');
+  assert.equal(resolveAndroidApp('टेलीग्राम'), 'telegram');
+  assert.equal(resolveAndroidApp('Instagram'), 'instagram');
+  assert.equal(resolveAndroidApp('Gmail'), 'gmail');
   assert.equal(resolveAndroidApp('सेटिंग्स'), 'settings');
   assert.equal(resolveAndroidApp('unknown_shell_app'), null);
+
+  const openTelegram = validateToolAction('open_app', { app: 'telegram' }, ALL_PERMS);
+  assert.equal(openTelegram.valid, true);
+  assert.equal(openTelegram.normalizedArgs?.app, 'telegram');
+
+  const unsupported = validateToolAction('open_app', { app: 'mysteryapp' }, ALL_PERMS);
+  assert.equal(unsupported.valid, false);
+  assert.match(unsupported.reason ?? '', /Telegram/);
 });
 
 test('validateExternalUrl enforces https and blocks local/private hosts', () => {
@@ -84,6 +96,25 @@ test('validateToolAction forces confirmation on prepare_message', () => {
   assert.equal(res.valid, true);
   assert.equal(res.requiresConfirmation, true);
   assert.match(res.confirmationPrompt ?? '', /Ravi/);
+});
+
+test('validateToolAction supports enter_text safely and get_foreground_app', () => {
+  const blocked = validateToolAction(
+    'enter_text',
+    { field_label: 'OTP input', text: '123456' },
+    ALL_PERMS,
+  );
+  assert.equal(blocked.valid, false);
+
+  const okType = validateToolAction(
+    'enter_text',
+    { field_label: 'Search box', text: 'Rajasthan JEN' },
+    ALL_PERMS,
+  );
+  assert.equal(okType.valid, true);
+
+  const fg = validateToolAction('get_foreground_app', {}, ALL_PERMS);
+  assert.equal(fg.valid, true);
 });
 
 test('matchWakeWord detects English, Hinglish, and Devanagari phrases', () => {
