@@ -1,0 +1,12 @@
+{
+  "name": "rv-assistant-termux-proxy",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node server.mjs"
+  },
+  "dependencies": {
+    "@google/genai": "^2.4.0"
+  }
+}

@@ -10,6 +10,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.rvassistant.android.BuildConfig
 import com.rvassistant.android.model.AssistantSettings
+import com.rvassistant.android.model.ConnectionMode
 import com.rvassistant.android.model.GeminiModel
 import com.rvassistant.android.model.VoiceLanguage
 import kotlinx.coroutines.flow.Flow
@@ -21,6 +22,7 @@ class SettingsRepository(private val context: Context) {
 
     private object Keys {
         val BACKEND_URL = stringPreferencesKey("backend_base_url")
+        val CONNECTION_MODE = stringPreferencesKey("connection_mode")
         val MODEL = stringPreferencesKey("model_id")
         val LANGUAGE = stringPreferencesKey("voice_language")
         val SPEECH_RATE = floatPreferencesKey("speech_rate")
@@ -38,7 +40,8 @@ class SettingsRepository(private val context: Context) {
         AssistantSettings(
             backendBaseUrl = prefs[Keys.BACKEND_URL]?.takeIf { it.isNotBlank() }
                 ?: BuildConfig.DEFAULT_BACKEND_URL,
-            model = GeminiModel.fromId(prefs[Keys.MODEL] ?: GeminiModel.HELIUM.id),
+            connectionMode = ConnectionMode.fromCode(prefs[Keys.CONNECTION_MODE] ?: ConnectionMode.DIRECT_KEY.code),
+            model = GeminiModel.fromId(prefs[Keys.MODEL] ?: GeminiModel.FLASH_25.id),
             language = VoiceLanguage.fromCode(prefs[Keys.LANGUAGE] ?: VoiceLanguage.HINGLISH.code),
             speechRate = (prefs[Keys.SPEECH_RATE] ?: 1.0f).coerceIn(0.7f, 1.5f),
             wakeWordPhrase = prefs[Keys.WAKE_PHRASE]?.takeIf { it.isNotBlank() } ?: "Hello RV",
@@ -57,7 +60,8 @@ class SettingsRepository(private val context: Context) {
             val current = AssistantSettings(
                 backendBaseUrl = prefs[Keys.BACKEND_URL]?.takeIf { it.isNotBlank() }
                     ?: BuildConfig.DEFAULT_BACKEND_URL,
-                model = GeminiModel.fromId(prefs[Keys.MODEL] ?: GeminiModel.HELIUM.id),
+                connectionMode = ConnectionMode.fromCode(prefs[Keys.CONNECTION_MODE] ?: ConnectionMode.DIRECT_KEY.code),
+                model = GeminiModel.fromId(prefs[Keys.MODEL] ?: GeminiModel.FLASH_25.id),
                 language = VoiceLanguage.fromCode(prefs[Keys.LANGUAGE] ?: VoiceLanguage.HINGLISH.code),
                 speechRate = (prefs[Keys.SPEECH_RATE] ?: 1.0f).coerceIn(0.7f, 1.5f),
                 wakeWordPhrase = prefs[Keys.WAKE_PHRASE]?.takeIf { it.isNotBlank() } ?: "Hello RV",
@@ -71,6 +75,7 @@ class SettingsRepository(private val context: Context) {
             )
             val next = transform(current)
             prefs[Keys.BACKEND_URL] = next.backendBaseUrl.trim().trimEnd('/')
+            prefs[Keys.CONNECTION_MODE] = next.connectionMode.code
             prefs[Keys.MODEL] = next.model.id
             prefs[Keys.LANGUAGE] = next.language.code
             prefs[Keys.SPEECH_RATE] = next.speechRate.coerceIn(0.7f, 1.5f)

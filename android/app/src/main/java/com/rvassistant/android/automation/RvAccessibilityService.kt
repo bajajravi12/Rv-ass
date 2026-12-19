@@ -278,6 +278,44 @@ class RvAccessibilityService : AccessibilityService() {
         }
     }
 
+    fun lockScreen(): ActionOutcome {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val ok = performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN)
+            ActionOutcome(
+                ok = ok,
+                status = if (ok) ActionStatus.EXECUTED else ActionStatus.FAILED,
+                summary = if (ok) "Phone screen locked." else "Android could not lock the screen.",
+                speechText = if (ok) "Phone lock kar diya hai." else "Screen lock nahi ho payi."
+            )
+        } else {
+            ActionOutcome(
+                ok = false,
+                status = ActionStatus.FAILED,
+                summary = "Screen locking via Accessibility requires Android 9 (API 28) or newer."
+            )
+        }
+    }
+
+    fun openQuickSettings(): ActionOutcome {
+        val ok = performGlobalAction(GLOBAL_ACTION_QUICK_SETTINGS)
+        return ActionOutcome(
+            ok = ok,
+            status = if (ok) ActionStatus.EXECUTED else ActionStatus.FAILED,
+            summary = if (ok) "Opened Quick Settings panel." else "Could not open Quick Settings.",
+            speechText = if (ok) "Quick Settings panel khol diya hai." else "Quick Settings nahi khul paya."
+        )
+    }
+
+    fun openNotifications(): ActionOutcome {
+        val ok = performGlobalAction(GLOBAL_ACTION_NOTIFICATIONS)
+        return ActionOutcome(
+            ok = ok,
+            status = if (ok) ActionStatus.EXECUTED else ActionStatus.FAILED,
+            summary = if (ok) "Opened Notification shade." else "Could not open Notifications.",
+            speechText = if (ok) "Notification panel khol diya hai." else "Notification panel nahi khul paya."
+        )
+    }
+
     private fun findClickableAncestor(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
         var current: AccessibilityNodeInfo? = node
         var depth = 0

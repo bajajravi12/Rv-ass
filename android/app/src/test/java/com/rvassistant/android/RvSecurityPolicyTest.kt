@@ -76,6 +76,23 @@ class RvSecurityPolicyTest {
 
         val fg = RvSecurityPolicy.validateToolCall("get_foreground_app", emptyMap(), false, false)
         assertTrue(fg.valid)
+
+        val lockDenied = RvSecurityPolicy.validateToolCall("lock_screen", emptyMap(), false, accessibilityAllowed = false)
+        assertFalse(lockDenied.valid)
+        assertEquals("accessibility", lockDenied.requiresPermission)
+
+        val lockAllowed = RvSecurityPolicy.validateToolCall("lock_screen", emptyMap(), false, accessibilityAllowed = true)
+        assertTrue(lockAllowed.valid)
+
+        val dataPanel = RvSecurityPolicy.validateToolCall("open_system_panel", mapOf("panel" to "mobile_data"), false, false)
+        assertTrue(dataPanel.valid)
+
+        val badPanel = RvSecurityPolicy.validateToolCall("open_system_panel", mapOf("panel" to "root_shell"), true, true)
+        assertFalse(badPanel.valid)
+
+        val qsDenied = RvSecurityPolicy.validateToolCall("open_system_panel", mapOf("panel" to "quick_settings"), false, accessibilityAllowed = false)
+        assertFalse(qsDenied.valid)
+        assertEquals("accessibility", qsDenied.requiresPermission)
     }
 
     @Test

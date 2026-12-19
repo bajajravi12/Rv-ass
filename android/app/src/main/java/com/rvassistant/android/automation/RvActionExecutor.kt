@@ -4,11 +4,15 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.provider.Settings
+import com.rvassistant.android.data.DirectGeminiClient
 import com.rvassistant.android.data.GeminiBackendClient
+import com.rvassistant.android.data.SearchResponse
 import com.rvassistant.android.model.ActionOutcome
 import com.rvassistant.android.model.ActionStatus
 import com.rvassistant.android.model.AssistantSettings
+import com.rvassistant.android.model.ConnectionMode
 import com.rvassistant.android.model.PendingMessageConfirmation
 import com.rvassistant.android.model.ToolCall
 import com.rvassistant.android.security.RvSecurityPolicy
@@ -19,10 +23,15 @@ import com.rvassistant.android.security.RvSecurityPolicy
  */
 class RvActionExecutor(
     private val context: Context,
-    private val backendClient: GeminiBackendClient
+    private val backendClient: GeminiBackendClient,
+    private val directClient: DirectGeminiClient
 ) {
 
-    suspend fun execute(call: ToolCall, settings: AssistantSettings): ActionOutcome {
+    suspend fun execute(
+        call: ToolCall,
+        settings: AssistantSettings,
+        directApiKey: String = ""
+    ): ActionOutcome {
         val check = RvSecurityPolicy.validateToolCall(
             rawName = call.name,
             args = call.args,
@@ -45,10 +54,9 @@ class RvActionExecutor(
                 val query = call.args["query"]?.toString()?.trim().orEmpty()
                 val searchUrl = RvSecurityPolicy.buildGoogleSearchUrl(query)
                 val opened = openExternalUrl(searchUrl, preferChrome = true)
-                val searchResp = backendClient.searchOrSummarize(
-                    baseUrl = settings.backendBaseUrl,
-                    modelId = settings.model.id,
-                    languageCode = settings.language.code,
+                val searchResp = runSearchOrSummarize(
+                    settings = settings,
+                    directApiKey = directApiKey,
                     query = query
                 )
                 val summary = if (searchResp.ok && searchResp.summary.isNotBlank()) {
@@ -150,13 +158,27 @@ class RvActionExecutor(
                 )
             }
 
+            "lock_screen" -> {
+                val ax = RvAccessibilityService.instance
+                    ?: return ActionOutcome(
+                        false,
+                        ActionStatus.PERMISSION_REQUIRED,
+                        "Enable RV Assistant Controls in Android Accessibility Settings to lock the phone screen."
+                    )
+                ax.lockScreen()
+            }
+
+            "open_system_panel" -> {
+                val panel = call.args["panel"]?.toString()?.lowercase()?.trim().orEmpty()
+                openSystemPanel(panel)
+            }
+
             "summarize_page" -> {
                 val url = call.args["url"]?.toString()?.trim().orEmpty()
                 if (url.isNotBlank()) {
-                    val resp = backendClient.searchOrSummarize(
-                        baseUrl = settings.backendBaseUrl,
-                        modelId = settings.model.id,
-                        languageCode = settings.language.code,
+                    val resp = runSearchOrSummarize(
+                        settings = settings,
+                        directApiKey = directApiKey,
                         url = url
                     )
                     ActionOutcome(
@@ -315,5 +337,140 @@ class RvActionExecutor(
             context.startActivity(generic)
             true
         }.isSuccess
+    }
+
+    private suspend fun runSearchOrSummarize(
+        settings: AssistantSettings,
+        directApiKey: String,
+        query: String? = null,
+        url: String? = null
+    ): SearchResponse {
+        return if (settings.connectionMode == ConnectionMode.DIRECT_KEY) {
+            directClient.searchOrSummarize(
+                apiKey = directApiKey,
+                modelId = settings.model.id,
+                languageCode = settings.language.code,
+                query = query,
+                url = url
+            )
+        } else {
+            backendClient.searchOrSummarize(
+                baseUrl = settings.backendBaseUrl,
+                modelId = settings.model.id,
+                languageCode = settings.language.code,
+                query = query,
+                url = url
+            )
+        }
+    }
+
+    private fun openSystemPanel(panel: String): ActionOutcome {
+        return when (panel) {
+            "quick_settings" -> {
+                val ax = RvAccessibilityService.instance
+                    ?: return ActionOutcome(
+                        false,
+                        ActionStatus.PERMISSION_REQUIRED,
+                        "Enable Accessibility Settings to open Quick Settings."
+                    )
+                ax.openQuickSettings()
+            }
+
+            "notifications" -> {
+                val ax = RvAccessibilityService.instance
+                    ?: return ActionOutcome(
+                        false,
+                        ActionStatus.PERMISSION_REQUIRED,
+                        "Enable Accessibility Settings to open Notifications."
+                    )
+                ax.openNotifications()
+            }
+
+            "internet" -> {
+                val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    Intent(Settings.Panel.ACTION_INTERNET_CONNECTIVITY)
+                } else {
+                    Intent(Settings.ACTION_WIRELESS_SETTINGS)
+                }
+                launchSettingsIntent(
+                    intent = intent,
+                    fallback = Intent(Settings.ACTION_WIRELESS_SETTINGS),
+                    summary = "Opened Internet panel — tap Mobile Data or Wi-Fi to toggle (Android blocks silent background toggling).",
+                    speech = "Internet panel khol diya hai. Yahan se Data ya Wi-Fi ON/OFF kar sakte ho."
+                )
+            }
+
+            "wifi" -> {
+                val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    Intent(Settings.Panel.ACTION_WIFI)
+                } else {
+                    Intent(Settings.ACTION_WIFI_SETTINGS)
+                }
+                launchSettingsIntent(
+                    intent = intent,
+                    fallback = Intent(Settings.ACTION_WIFI_SETTINGS),
+                    summary = "Opened Wi-Fi panel — tap toggle to switch ON/OFF.",
+                    speech = "Wi-Fi panel khol diya hai."
+                )
+            }
+
+            "mobile_data" -> {
+                val primary = Intent(Settings.ACTION_DATA_ROAMING_SETTINGS)
+                val fallback = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    Intent(Settings.Panel.ACTION_INTERNET_CONNECTIVITY)
+                } else {
+                    Intent(Settings.ACTION_WIRELESS_SETTINGS)
+                }
+                launchSettingsIntent(
+                    intent = primary,
+                    fallback = fallback,
+                    summary = "Opened Mobile Data settings — tap toggle directly (Android blocks silent background data toggling).",
+                    speech = "Mobile Data settings khol di hain. Android direct toggle block karta hai, yahan se ON ya OFF kar lo."
+                )
+            }
+
+            "bluetooth" -> launchSettingsIntent(
+                intent = Intent(Settings.ACTION_BLUETOOTH_SETTINGS),
+                fallback = Intent(Settings.ACTION_SETTINGS),
+                summary = "Opened Bluetooth settings.",
+                speech = "Bluetooth settings khol di hain."
+            )
+
+            "volume" -> {
+                val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    Intent(Settings.Panel.ACTION_VOLUME)
+                } else {
+                    Intent(Settings.ACTION_SOUND_SETTINGS)
+                }
+                launchSettingsIntent(
+                    intent = intent,
+                    fallback = Intent(Settings.ACTION_SOUND_SETTINGS),
+                    summary = "Opened Volume controls panel.",
+                    speech = "Volume panel khol diya hai."
+                )
+            }
+
+            else -> ActionOutcome(false, ActionStatus.BLOCKED, "Unsupported system panel \"$panel\".")
+        }
+    }
+
+    private fun launchSettingsIntent(
+        intent: Intent,
+        fallback: Intent,
+        summary: String,
+        speech: String
+    ): ActionOutcome {
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val primaryOk = runCatching { context.startActivity(intent) }.isSuccess
+        if (primaryOk) {
+            return ActionOutcome(true, ActionStatus.EXECUTED, summary, speechText = speech)
+        }
+        fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val fallbackOk = runCatching { context.startActivity(fallback) }.isSuccess
+        return if (fallbackOk) {
+            ActionOutcome(true, ActionStatus.EXECUTED, summary, speechText = speech)
+        } else {
+            ActionOutcome(false, ActionStatus.FAILED, "Could not open Android system panel.")
+        }
     }
 }

@@ -14,12 +14,15 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.rvassistant.android.automation.RvAccessibilityService
 import com.rvassistant.android.automation.RvActionExecutor
+import com.rvassistant.android.data.DirectGeminiClient
 import com.rvassistant.android.data.GeminiBackendClient
+import com.rvassistant.android.data.SecureKeyStore
 import com.rvassistant.android.data.SettingsRepository
 import com.rvassistant.android.model.ActionRecord
 import com.rvassistant.android.model.ActionStatus
 import com.rvassistant.android.model.AssistantSettings
 import com.rvassistant.android.model.BackendTestResult
+import com.rvassistant.android.model.ConnectionMode
 import com.rvassistant.android.model.ConversationEntry
 import com.rvassistant.android.model.DeviceStatus
 import com.rvassistant.android.model.GroundedSource
@@ -42,8 +45,13 @@ class RvViewModel(application: Application) : AndroidViewModel(application) {
 
     private val appContext = application.applicationContext
     private val settingsRepo = SettingsRepository(appContext)
+    private val keyStore = SecureKeyStore(appContext)
     private val backendClient = GeminiBackendClient()
-    private val actionExecutor = RvActionExecutor(appContext, backendClient)
+    private val directClient = DirectGeminiClient()
+    private val actionExecutor = RvActionExecutor(appContext, backendClient, directClient)
+
+    private val _apiKeySaved = MutableStateFlow(keyStore.hasApiKey())
+    val apiKeySaved: StateFlow<Boolean> = _apiKeySaved
 
     val settings: StateFlow<AssistantSettings> = settingsRepo.settingsFlow.stateIn(
         scope = viewModelScope,
@@ -244,22 +252,38 @@ class RvViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             try {
                 val activeSettings = settingsRepo.settingsFlow.first()
+                val directApiKey = if (activeSettings.connectionMode == ConnectionMode.DIRECT_KEY) {
+                    keyStore.getApiKey()
+                } else {
+                    ""
+                }
                 val screenContext = buildRealScreenContext(activeSettings)
-                val turn = backendClient.sendTurn(
-                    baseUrl = activeSettings.backendBaseUrl,
-                    message = text,
-                    modelId = activeSettings.model.id,
-                    languageCode = activeSettings.language.code,
-                    screenContext = screenContext,
-                    history = _messages.value.takeLast(6)
-                )
+                val turn = if (activeSettings.connectionMode == ConnectionMode.DIRECT_KEY) {
+                    directClient.sendTurn(
+                        apiKey = directApiKey,
+                        message = text,
+                        modelId = activeSettings.model.id,
+                        languageCode = activeSettings.language.code,
+                        screenContext = screenContext,
+                        history = _messages.value.takeLast(6)
+                    )
+                } else {
+                    backendClient.sendTurn(
+                        baseUrl = activeSettings.backendBaseUrl,
+                        message = text,
+                        modelId = activeSettings.model.id,
+                        languageCode = activeSettings.language.code,
+                        screenContext = screenContext,
+                        history = _messages.value.takeLast(6)
+                    )
+                }
 
                 if (emergencyStopped) return@launch
 
                 if (!turn.ok) {
                     appendMessage(
                         role = "assistant",
-                        text = turn.error ?: "Backend request failed.",
+                        text = turn.error ?: "Request failed.",
                         isError = true
                     )
                     return@launch
@@ -270,7 +294,7 @@ class RvViewModel(application: Application) : AndroidViewModel(application) {
                 val spokenParts = mutableListOf<String>()
 
                 for (call in turn.toolCalls) {
-                    val outcome = actionExecutor.execute(call, activeSettings)
+                    val outcome = actionExecutor.execute(call, activeSettings, directApiKey)
                     actionRecords.add(
                         ActionRecord(
                             id = call.id,
@@ -359,12 +383,29 @@ class RvViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
+    fun saveApiKey(rawKey: String): Boolean {
+        val saved = keyStore.saveApiKey(rawKey)
+        _apiKeySaved.value = keyStore.hasApiKey()
+        _backendTest.value = null
+        return saved
+    }
+
+    fun clearApiKey() {
+        keyStore.clearApiKey()
+        _apiKeySaved.value = false
+        _backendTest.value = null
+    }
+
     fun testBackendConnection() {
         viewModelScope.launch {
             _testingBackend.value = true
             try {
                 val s = settingsRepo.settingsFlow.first()
-                _backendTest.value = backendClient.testConnection(s.backendBaseUrl, s.model.id)
+                _backendTest.value = if (s.connectionMode == ConnectionMode.DIRECT_KEY) {
+                    directClient.testConnection(keyStore.getApiKey(), s.model.id)
+                } else {
+                    backendClient.testConnection(s.backendBaseUrl, s.model.id)
+                }
             } finally {
                 _testingBackend.value = false
             }

@@ -38,10 +38,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.rvassistant.android.model.AssistantSettings
 import com.rvassistant.android.model.BackendTestResult
+import com.rvassistant.android.model.ConnectionMode
 import com.rvassistant.android.model.GeminiModel
 import com.rvassistant.android.model.VoiceLanguage
 import com.rvassistant.android.ui.theme.RvColors
@@ -49,12 +51,17 @@ import com.rvassistant.android.ui.theme.RvColors
 @Composable
 fun SettingsScreen(
     settings: AssistantSettings,
+    apiKeySaved: Boolean,
     backendTest: BackendTestResult?,
     testingBackend: Boolean,
     onUpdate: ((AssistantSettings) -> AssistantSettings) -> Unit,
+    onSaveApiKey: (String) -> Boolean,
+    onClearApiKey: () -> Unit,
     onTestBackend: () -> Unit,
     onClearHistory: () -> Unit
 ) {
+    var apiKeyDraft by remember { mutableStateOf("") }
+    var apiKeyNotice by remember { mutableStateOf<String?>(null) }
     var urlDraft by remember(settings.backendBaseUrl) { mutableStateOf(settings.backendBaseUrl) }
     var wakeDraft by remember(settings.wakeWordPhrase) { mutableStateOf(settings.wakeWordPhrase) }
 
@@ -67,52 +74,190 @@ fun SettingsScreen(
     ) {
         item {
             Column {
-                Text("Settings, Privacy & Backend", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = RvColors.TextPrimary)
+                Text("Settings, Privacy & AI Key", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = RvColors.TextPrimary)
                 Text(
-                    "No Gemini API key is stored in the APK. Configure your HTTPS server or local Termux proxy URL below.",
+                    "No API key is bundled in the APK or GitHub. Each user enters their own Gemini key (encrypted locally on-device) or connects a backend proxy.",
                     fontSize = 13.sp,
                     color = RvColors.TextSecondary
                 )
             }
         }
 
-        // Backend Proxy Section
+        // Connection Mode & Gemini Config Section
         item {
+            val modeModels = if (settings.connectionMode == ConnectionMode.DIRECT_KEY) {
+                listOf(GeminiModel.FLASH_25, GeminiModel.FLASH_25_LITE)
+            } else {
+                listOf(GeminiModel.HELIUM, GeminiModel.FLASH_LITE)
+            }
+
             Card(
                 shape = RoundedCornerShape(14.dp),
                 colors = CardDefaults.cardColors(containerColor = RvColors.Surface),
                 border = BorderStroke(1.dp, RvColors.BorderHairline)
             ) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Gemini Backend Proxy", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = RvColors.TextPrimary)
-                    OutlinedTextField(
-                        value = urlDraft,
-                        onValueChange = { urlDraft = it },
-                        label = { Text("Backend Base URL (HTTPS or 127.0.0.1)") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Connection Mode", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = RvColors.TextPrimary)
+
+                    ConnectionMode.entries.forEach { mode ->
                         OutlinedButton(
-                            onClick = { onUpdate { it.copy(backendBaseUrl = urlDraft.trim().trimEnd('/')) } },
-                            shape = RoundedCornerShape(8.dp)
-                        ) {
-                            Text("Save URL", fontSize = 12.sp)
-                        }
-                        Button(
                             onClick = {
-                                onUpdate { it.copy(backendBaseUrl = urlDraft.trim().trimEnd('/')) }
-                                onTestBackend()
+                                val defaultModel = if (mode == ConnectionMode.DIRECT_KEY) {
+                                    GeminiModel.FLASH_25
+                                } else {
+                                    GeminiModel.HELIUM
+                                }
+                                onUpdate { current ->
+                                    val keepModel = if (mode == ConnectionMode.DIRECT_KEY) {
+                                        current.model == GeminiModel.FLASH_25 || current.model == GeminiModel.FLASH_25_LITE
+                                    } else {
+                                        current.model == GeminiModel.HELIUM || current.model == GeminiModel.FLASH_LITE
+                                    }
+                                    current.copy(
+                                        connectionMode = mode,
+                                        model = if (keepModel) current.model else defaultModel
+                                    )
+                                }
                             },
-                            enabled = !testingBackend,
                             shape = RoundedCornerShape(8.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = RvColors.AccentPrimary)
+                            border = BorderStroke(
+                                1.dp,
+                                if (settings.connectionMode == mode) RvColors.AccentPrimary else RvColors.BorderHairline
+                            ),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = if (settings.connectionMode == mode) RvColors.AccentSoft else RvColors.Surface
+                            ),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            if (testingBackend) {
-                                CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = Color.White)
-                                Spacer(Modifier.width(6.dp))
+                            Text(
+                                mode.label,
+                                fontSize = 12.sp,
+                                color = if (settings.connectionMode == mode) RvColors.AccentPrimary else RvColors.TextPrimary
+                            )
+                        }
+                    }
+
+                    HorizontalDivider(color = RvColors.BorderHairline)
+
+                    if (settings.connectionMode == ConnectionMode.DIRECT_KEY) {
+                        Text("Your Personal Gemini API Key", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = RvColors.TextPrimary)
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (apiKeySaved) RvColors.SuccessSoft else RvColors.Canvas
+                        ) {
+                            Text(
+                                text = if (apiKeySaved) {
+                                    "Key saved encrypted on device (Android Keystore AES-256-GCM)"
+                                } else {
+                                    "No API key saved yet. Create a free key in Google AI Studio and paste it below."
+                                },
+                                fontSize = 11.sp,
+                                color = if (apiKeySaved) RvColors.SuccessPrimary else RvColors.TextSecondary,
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp)
+                            )
+                        }
+                        OutlinedTextField(
+                            value = apiKeyDraft,
+                            onValueChange = { apiKeyDraft = it },
+                            label = { Text("Paste Gemini API Key") },
+                            placeholder = { Text("AIza...") },
+                            visualTransformation = PasswordVisualTransformation(),
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                onClick = {
+                                    val cleaned = apiKeyDraft.trim()
+                                    if (cleaned.isEmpty()) {
+                                        apiKeyNotice = "Paste a valid Gemini API key first."
+                                    } else {
+                                        val ok = onSaveApiKey(cleaned)
+                                        apiKeyDraft = ""
+                                        apiKeyNotice = if (ok) "API key encrypted and saved locally." else "Could not encrypt API key on this device."
+                                    }
+                                },
+                                shape = RoundedCornerShape(8.dp)
+                            ) {
+                                Text("Save Key", fontSize = 12.sp)
                             }
-                            Text(if (testingBackend) "Testing..." else "Test Connection", fontSize = 12.sp)
+                            if (apiKeySaved) {
+                                OutlinedButton(
+                                    onClick = {
+                                        onClearApiKey()
+                                        apiKeyDraft = ""
+                                        apiKeyNotice = "API key removed from this device."
+                                    },
+                                    shape = RoundedCornerShape(8.dp),
+                                    border = BorderStroke(1.dp, Color(0xFFFCA5A5)),
+                                    colors = ButtonDefaults.outlinedButtonColors(
+                                        containerColor = RvColors.DangerSoft,
+                                        contentColor = RvColors.DangerPrimary
+                                    )
+                                ) {
+                                    Text("Remove", fontSize = 12.sp)
+                                }
+                            }
+                            Button(
+                                onClick = {
+                                    val cleaned = apiKeyDraft.trim()
+                                    if (cleaned.isNotEmpty()) {
+                                        onSaveApiKey(cleaned)
+                                        apiKeyDraft = ""
+                                    }
+                                    apiKeyNotice = null
+                                    onTestBackend()
+                                },
+                                enabled = !testingBackend,
+                                shape = RoundedCornerShape(8.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = RvColors.AccentPrimary)
+                            ) {
+                                if (testingBackend) {
+                                    CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = Color.White)
+                                    Spacer(Modifier.width(6.dp))
+                                }
+                                Text(if (testingBackend) "Testing..." else "Test", fontSize = 12.sp)
+                            }
+                        }
+                        if (apiKeyNotice != null) {
+                            Text(apiKeyNotice.orEmpty(), fontSize = 11.sp, color = RvColors.TextSecondary)
+                        }
+                        Text(
+                            "Stored strictly inside Android Keystore on this phone. Never sent to GitHub or any RV server.",
+                            fontSize = 11.sp,
+                            color = RvColors.TextSecondary
+                        )
+                    } else {
+                        Text("Gemini Backend Proxy", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = RvColors.TextPrimary)
+                        OutlinedTextField(
+                            value = urlDraft,
+                            onValueChange = { urlDraft = it },
+                            label = { Text("Backend Base URL (HTTPS or 127.0.0.1)") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                onClick = { onUpdate { it.copy(backendBaseUrl = urlDraft.trim().trimEnd('/')) } },
+                                shape = RoundedCornerShape(8.dp)
+                            ) {
+                                Text("Save URL", fontSize = 12.sp)
+                            }
+                            Button(
+                                onClick = {
+                                    onUpdate { it.copy(backendBaseUrl = urlDraft.trim().trimEnd('/')) }
+                                    onTestBackend()
+                                },
+                                enabled = !testingBackend,
+                                shape = RoundedCornerShape(8.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = RvColors.AccentPrimary)
+                            ) {
+                                if (testingBackend) {
+                                    CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = Color.White)
+                                    Spacer(Modifier.width(6.dp))
+                                }
+                                Text(if (testingBackend) "Testing..." else "Test Connection", fontSize = 12.sp)
+                            }
                         }
                     }
 
@@ -136,7 +281,7 @@ fun SettingsScreen(
 
                     HorizontalDivider(color = RvColors.BorderHairline)
                     Text("Gemini Model", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = RvColors.TextSecondary)
-                    GeminiModel.entries.forEach { m ->
+                    modeModels.forEach { m ->
                         OutlinedButton(
                             onClick = { onUpdate { it.copy(model = m) } },
                             shape = RoundedCornerShape(8.dp),

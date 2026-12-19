@@ -41,8 +41,20 @@ object RvSecurityPolicy {
         "enter_text",
         "scroll_screen",
         "get_foreground_app",
+        "lock_screen",
+        "open_system_panel",
         "summarize_page",
         "prepare_message"
+    )
+
+    val VALID_SYSTEM_PANELS: Set<String> = setOf(
+        "internet",
+        "wifi",
+        "mobile_data",
+        "bluetooth",
+        "volume",
+        "quick_settings",
+        "notifications"
     )
 
     val APP_REGISTRY: List<AppEntry> = listOf(
@@ -267,6 +279,40 @@ object RvSecurityPolicy {
             }
 
             "get_foreground_app" -> ValidationOutcome(valid = true, action = name)
+
+            "lock_screen" -> {
+                if (!accessibilityAllowed) {
+                    ValidationOutcome(
+                        valid = false,
+                        action = name,
+                        requiresPermission = "accessibility",
+                        reason = "Enable Accessibility controls in Settings to lock the phone screen."
+                    )
+                } else {
+                    ValidationOutcome(valid = true, action = name)
+                }
+            }
+
+            "open_system_panel" -> {
+                val panel = args["panel"]?.toString()?.lowercase()?.trim().orEmpty()
+                if (panel !in VALID_SYSTEM_PANELS) {
+                    val allowed = VALID_SYSTEM_PANELS.joinToString(", ")
+                    ValidationOutcome(
+                        valid = false,
+                        action = name,
+                        reason = "Unsupported system panel \"$panel\". Allowed: $allowed."
+                    )
+                } else if ((panel == "quick_settings" || panel == "notifications") && !accessibilityAllowed) {
+                    ValidationOutcome(
+                        valid = false,
+                        action = name,
+                        requiresPermission = "accessibility",
+                        reason = "Enable Accessibility controls in Settings to open $panel."
+                    )
+                } else {
+                    ValidationOutcome(valid = true, action = name)
+                }
+            }
 
             "summarize_page" -> {
                 val url = args["url"]?.toString()?.trim().orEmpty()

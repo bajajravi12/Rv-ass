@@ -12,13 +12,25 @@ enum class VoiceLanguage(val code: String, val label: String, val speechLocale: 
     }
 }
 
+enum class ConnectionMode(val code: String, val label: String) {
+    DIRECT_KEY("direct_key", "Direct Gemini API Key (No server needed)"),
+    BACKEND_PROXY("backend_proxy", "Backend Proxy (HTTPS or Termux)");
+
+    companion object {
+        fun fromCode(code: String): ConnectionMode =
+            entries.firstOrNull { it.code == code } ?: DIRECT_KEY
+    }
+}
+
 enum class GeminiModel(val id: String, val label: String) {
-    HELIUM("gemini-helium", "gemini-helium (Fast reasoning & tools)"),
-    FLASH_LITE("gemini-3.5-flash-lite", "gemini-3.5-flash-lite (Lowest latency)");
+    FLASH_25("gemini-2.5-flash", "gemini-2.5-flash (Recommended · Tools & Search)"),
+    FLASH_25_LITE("gemini-2.5-flash-lite", "gemini-2.5-flash-lite (Fastest response)"),
+    HELIUM("gemini-helium", "gemini-helium (Backend proxy default)"),
+    FLASH_LITE("gemini-3.5-flash-lite", "gemini-3.5-flash-lite (Backend proxy fast)");
 
     companion object {
         fun fromId(id: String): GeminiModel =
-            entries.firstOrNull { it.id == id } ?: HELIUM
+            entries.firstOrNull { it.id == id } ?: FLASH_25
     }
 }
 
@@ -86,7 +98,8 @@ data class BackendTestResult(
 
 data class AssistantSettings(
     val backendBaseUrl: String,
-    val model: GeminiModel = GeminiModel.HELIUM,
+    val connectionMode: ConnectionMode = ConnectionMode.DIRECT_KEY,
+    val model: GeminiModel = GeminiModel.FLASH_25,
     val language: VoiceLanguage = VoiceLanguage.HINGLISH,
     val speechRate: Float = 1.0f,
     val wakeWordPhrase: String = "Hello RV",

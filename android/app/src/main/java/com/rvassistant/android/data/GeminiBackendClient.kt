@@ -79,12 +79,16 @@ class GeminiBackendClient {
                     val latency = json?.optLong("latencyMs")?.takeIf { it > 0L }
                         ?: (System.currentTimeMillis() - start)
                     val ok = resp.isSuccessful && (json?.optBoolean("ok") == true)
+                    val fallbackMsg = when {
+                        ok -> "Connected to RV backend."
+                        resp.code == 404 -> "HTTP 404 — this URL does not serve /api/assistant/*. Use your published backend URL or local Termux proxy (http://127.0.0.1:8787)."
+                        else -> "HTTP ${resp.code}"
+                    }
                     BackendTestResult(
                         ok = ok,
                         model = json?.optString("model").orEmpty().ifBlank { modelId },
                         latencyMs = latency,
-                        message = json?.optString("message").orEmpty()
-                            .ifBlank { if (ok) "Connected to RV backend." else "HTTP ${resp.code}" },
+                        message = json?.optString("message").orEmpty().ifBlank { fallbackMsg },
                         timestamp = nowStamp()
                     )
                 }

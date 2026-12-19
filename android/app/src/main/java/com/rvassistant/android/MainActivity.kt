@@ -79,6 +79,7 @@ class MainActivity : ComponentActivity() {
                 val pendingConfirmation by viewModel.pendingConfirmation.collectAsState()
                 val backendTest by viewModel.backendTest.collectAsState()
                 val testingBackend by viewModel.testingBackend.collectAsState()
+                val apiKeySaved by viewModel.apiKeySaved.collectAsState()
 
                 val micLauncher = rememberLauncherForActivityResult(
                     ActivityResultContracts.RequestPermission()
@@ -192,9 +193,12 @@ class MainActivity : ComponentActivity() {
 
                         MainTab.SETTINGS -> SettingsScreen(
                             settings = settings,
+                            apiKeySaved = apiKeySaved,
                             backendTest = backendTest,
                             testingBackend = testingBackend,
                             onUpdate = { transform -> viewModel.updateSettings(transform) },
+                            onSaveApiKey = { rawKey -> viewModel.saveApiKey(rawKey) },
+                            onClearApiKey = { viewModel.clearApiKey() },
                             onTestBackend = { viewModel.testBackendConnection() },
                             onClearHistory = { viewModel.clearHistory() }
                         )
