@@ -148,7 +148,7 @@ fun PermissionsGuideScreen(
                     )
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        "Current state: ${status.wakeEngineStatus}. Granting Mic permission auto-starts background wake standby. Because no dedicated offline .onnx model is bundled yet, Android's SpeechRecognizer loop is used (may show the mic dot and use extra battery).",
+                        "Current state: ${status.wakeEngineStatus}. RV now uses a silent offline Vosk (en-IN) AudioRecord engine — no mic on/off chime loop while waiting. Once you say \"Hello RV\" or \"Hey RV\", RV opens the top popup and listens for your command.",
                         fontSize = 12.sp,
                         color = RvColors.TextPrimary
                     )

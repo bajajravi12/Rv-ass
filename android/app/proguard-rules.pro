@@ -1,5 +1,8 @@
 -keepattributes *Annotation*
 -keep class com.rvassistant.android.model.** { *; }
 -keep class com.rvassistant.android.security.** { *; }
+-keep class org.vosk.** { *; }
+-keep class com.sun.jna.** { *; }
 -dontwarn okhttp3.**
 -dontwarn okio.**
+-dontwarn java.awt.**

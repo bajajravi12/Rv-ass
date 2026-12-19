@@ -71,6 +71,36 @@ jobs:
         with:
           gradle-version: '8.9'
 
+      - name: Cache Vosk offline wake-word model (en-IN)
+        uses: actions/cache@v4
+        with:
+          path: android/app/src/main/assets/vosk-model-en-in
+          key: vosk-model-small-en-in-0.4
+
+      - name: Download Vosk offline wake-word model (if not cached)
+        shell: bash
+        run: |
+          set -euo pipefail
+          DEST="android/app/src/main/assets/vosk-model-en-in"
+          if [ -f "$DEST/conf/model.conf" ]; then
+            echo "Vosk model already cached at $DEST"
+            exit 0
+          fi
+          mkdir -p android/app/src/main/assets
+          TMP_ZIP="$(mktemp)"
+          TMP_DIR="$(mktemp -d)"
+          if curl -fsSL --retry 3 "https://alphacephei.com/vosk/models/vosk-model-small-en-in-0.4.zip" -o "$TMP_ZIP"; then
+            unzip -q "$TMP_ZIP" -d "$TMP_DIR"
+            rm -rf "$DEST"
+            mv "$TMP_DIR/vosk-model-small-en-in-0.4" "$DEST"
+            test -f "$DEST/conf/model.conf"
+            echo "Bundled Vosk en-IN offline wake model at $DEST"
+            du -sh "$DEST"
+          else
+            echo "WARNING: Could not download Vosk model during CI; app will fetch it on first launch."
+          fi
+          rm -rf "$TMP_ZIP" "$TMP_DIR"
+
       - name: Run Kotlin unit tests & build Debug APK
         working-directory: android
         env:
