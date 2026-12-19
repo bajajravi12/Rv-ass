@@ -827,11 +827,6 @@ export default function App() {
           if (match.remainder.length >= 2) {
             sendCommandRef.current(match.remainder);
           } else {
-            appendMessage({
-              role: 'assistant',
-              text: 'Haan, batao kya karna hai?',
-            });
-            speakText('Haan, batao kya karna hai?');
             startListeningRef.current();
           }
           break;
@@ -999,6 +994,12 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)]">
+      {(isListening || isSpeaking) && (
+        <div
+          aria-hidden="true"
+          className="siri-edge-border pointer-events-none fixed inset-0 z-50"
+        />
+      )}
       <Header
         activeTab={activeTab}
         onSelectTab={(tab) => {

@@ -36,8 +36,11 @@ Push this repository to GitHub and open **Actions → Build RV Assistant Android
 
 ## Offline Wake Word (`"Vini"`) — Acoustic Honesty & Custom Model Setup
 Currently, `VoskWakeWordEngine.kt` uses **`vosk-model-small-en-in-0.4`** over silent 16kHz `AudioRecord` PCM (zero idle chime, zero cloud streaming) with:
-- **Low-chunk 40ms hotword pipeline** (`640` samples/chunk) with a **160ms pre-roll ring buffer** (4 chunks) and **energy VAD + 320ms hang-time gate** so silence skips Vosk decoding for lower CPU & battery usage while keeping the start of `"Vini"` intact.
-- **Quiet standby notification** (`IMPORTANCE_MIN`, silent, no badge, no live mic-percentage spam) — kept collapsed at the bottom of the shade as required by Android for foreground microphone services, with a Stop button.
+- **Two-stage 20ms hotword pipeline** (`320` samples/chunk @ 16kHz):
+  - *Stage 1 (Low-Power Gate):* RMS energy + zero-crossing rate (ZCR) speech filter with a **240ms circular pre-roll buffer** (12 chunks) skips heavy decoding during silence/hum/hiss without clipping `"V-"`.
+  - *Stage 2 (Verification & Fast Wake-Up):* Core `"Vini"` matches trigger immediately mid-utterance; softer phonetic variants require 2 consecutive hits or final confirmation (silently discarding false noise). Supports one-shot commands (`"Vini YouTube kholo"`), instant haptic pulse, zero blocking TTS delay before listening, and fast 650–700ms endpointing.
+- **Siri-style glowing screen border overlay** (`SiriEdgeBorderView`, touch-pass-through) + minimal bottom orb pill when triggered.
+- **Quiet standby notification** (`IMPORTANCE_MIN`, silent, no badge, no live mic-percentage spam) — kept collapsed at the bottom of the shade as required by Android for foreground microphone services (Android 12+ also enforces the OS green mic privacy dot automatically).
 - Constrained phonetic grammar strictly for `"Vini"` (`"vini"`, `"vinny"`, `"vinnie"`, `"veeni"`, `"wini"`, `"winnie"`, `"veeny"`, `"veni"`, `"bini"`, `"binny"`, `"we knee"`, `"[unk]"`).
 - **Separate open-vocabulary offline command recognizer** sharing the already-loaded `Model` so commands work without internet.
 - TTS self-trigger suppression + 500ms tail guard.

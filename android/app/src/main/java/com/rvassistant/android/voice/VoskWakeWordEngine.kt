@@ -45,15 +45,23 @@ class VoskWakeWordEngine private constructor(
     var onDebugHearing: ((rmsPercent: Int, heardText: String) -> Unit)? = null
 
     private var lastDebugEmitMs: Long = 0L
-    private val cooldownMs = 1800L
+    private val cooldownMs = 1400L
 
-    // Low-power VAD + circular pre-roll buffer (4 x 40ms = 160ms lookback so "V-" of "Vini" is never clipped)
+    // Stage 1: Low-power circular pre-roll buffer (12 x 20ms = 240ms lookback so "V-" of "Vini" is never clipped)
     private val preRollSlots = Array(PRE_ROLL_CHUNKS) { ShortArray(EXPECTED_CHUNK_SIZE) }
     private val preRollLengths = IntArray(PRE_ROLL_CHUNKS)
     private var preRollWriteIdx = 0
     private var preRollCount = 0
     private var vadActive = false
     private var vadHangRemaining = 0
+
+    // Stage 2: Consecutive verification hits for softer phonetic variants (prevents TV/noise false wakes)
+    private var softCandidateHits = 0
+    private var lastSoftCandidateText = ""
+
+    @Volatile
+    var lastDetectedRemainder: String = ""
+        private set
 
     fun suppressFor(durationMs: Long) {
         val target = System.currentTimeMillis() + durationMs.coerceAtLeast(0L)
@@ -72,6 +80,20 @@ class VoskWakeWordEngine private constructor(
         }
         val rms = sqrt(sumSq / count)
         return (rms * 420.0).toInt().coerceIn(0, 100)
+    }
+
+    private fun computeZeroCrossingRate(pcm16: ShortArray, count: Int): Float {
+        if (count <= 1) return 0f
+        var crossings = 0
+        var prevSign = pcm16[0] >= 0
+        for (i in 1 until count) {
+            val sign = pcm16[i] >= 0
+            if (sign != prevSign) {
+                crossings++
+                prevSign = sign
+            }
+        }
+        return crossings.toFloat() / (count - 1).toFloat()
     }
 
     private fun pushPreRoll(pcm16: ShortArray, count: Int) {
@@ -103,24 +125,22 @@ class VoskWakeWordEngine private constructor(
             return false
         }
 
+        // Stage 1: Low-power acoustic gate (RMS energy + human speech zero-crossing rate)
         val rmsPct = computeRmsPercent(pcm16, readCount)
-        // Minimum ambient energy gate tuned by sensitivity (higher sensitivity = lower floor)
+        val zcr = computeZeroCrossingRate(pcm16, readCount)
         val minRmsFloor = ((1.0f - sensitivity.coerceIn(0.4f, 0.95f)) * 18f).toInt().coerceIn(1, 12)
-        val hasVoice = rmsPct >= minRmsFloor
+        val hasVoice = isSpeechLikeFrame(rmsPct, zcr, minRmsFloor)
 
         if (!vadActive) {
             if (!hasVoice) {
-                // Ultra-low-power silence path: store tiny pre-roll chunk and skip Vosk decoding
                 pushPreRoll(pcm16, readCount)
-                if (now - lastDebugEmitMs >= 2000L) {
-                    lastDebugEmitMs = now
-                    onDebugHearing?.invoke(rmsPct, "")
-                }
                 return false
             }
-            // Speech onset: flush pre-roll first so initial "V-" consonant isn't cut off
+            // Speech onset: flush circular 240ms pre-roll into Stage 2 recognizer
             vadActive = true
             vadHangRemaining = VAD_HANG_CHUNKS
+            softCandidateHits = 0
+            lastSoftCandidateText = ""
             flushPreRollIntoRecognizer()
         } else {
             if (hasVoice) {
@@ -128,7 +148,10 @@ class VoskWakeWordEngine private constructor(
             } else {
                 vadHangRemaining--
                 if (vadHangRemaining <= 0) {
+                    // Silent discard after hang-time expires
                     vadActive = false
+                    softCandidateHits = 0
+                    lastSoftCandidateText = ""
                     runCatching { wakeRecognizer.reset() }
                     pushPreRoll(pcm16, readCount)
                     return false
@@ -136,8 +159,10 @@ class VoskWakeWordEngine private constructor(
             }
         }
 
+        // Stage 2: Constrained phonetic decoding + confidence verification
+        var isFinal = false
         val detectedText = try {
-            val isFinal = wakeRecognizer.acceptWaveForm(pcm16, readCount)
+            isFinal = wakeRecognizer.acceptWaveForm(pcm16, readCount)
             val json = if (isFinal) wakeRecognizer.result else wakeRecognizer.partialResult
             val key = if (isFinal) "text" else "partial"
             JSONObject(json).optString(key).trim().lowercase()
@@ -146,19 +171,49 @@ class VoskWakeWordEngine private constructor(
         }
 
         val cleanHeard = if (detectedText == "[unk]") "" else detectedText
-        if (cleanHeard.isNotEmpty() && now - lastDebugEmitMs >= 1200L) {
+        if (cleanHeard.isNotEmpty() && now - lastDebugEmitMs >= 1500L) {
             lastDebugEmitMs = now
             onDebugHearing?.invoke(rmsPct, cleanHeard)
         }
 
         if (cleanHeard.isEmpty()) return false
 
-        if (matchesWakePhrase(cleanHeard, sensitivity)) {
-            lastTriggerMs = now
-            resetState()
-            return true
+        val stage2 = evaluateWakeCandidate(cleanHeard, sensitivity)
+        when (stage2.tier) {
+            WakeTier.NONE -> {
+                softCandidateHits = 0
+                lastSoftCandidateText = ""
+                return false
+            }
+            WakeTier.SOFT -> {
+                if (isFinal) {
+                    lastTriggerMs = now
+                    lastDetectedRemainder = stage2.remainder
+                    resetState()
+                    return true
+                }
+                if (cleanHeard == lastSoftCandidateText) {
+                    softCandidateHits++
+                } else {
+                    lastSoftCandidateText = cleanHeard
+                    softCandidateHits = 1
+                }
+                if (softCandidateHits >= 2) {
+                    lastTriggerMs = now
+                    lastDetectedRemainder = stage2.remainder
+                    resetState()
+                    return true
+                }
+                return false
+            }
+            WakeTier.STRONG -> {
+                // Core "Vini" hit triggers immediately mid-utterance (~150ms) with zero wait for silence
+                lastTriggerMs = now
+                lastDetectedRemainder = stage2.remainder
+                resetState()
+                return true
+            }
         }
-        return false
     }
 
     /**
@@ -174,6 +229,8 @@ class VoskWakeWordEngine private constructor(
         vadHangRemaining = 0
         preRollCount = 0
         preRollWriteIdx = 0
+        softCandidateHits = 0
+        lastSoftCandidateText = ""
         runCatching { wakeRecognizer.reset() }
     }
 
@@ -182,15 +239,19 @@ class VoskWakeWordEngine private constructor(
         runCatching { model.close() }
     }
 
+    enum class WakeTier { NONE, SOFT, STRONG }
+
+    data class WakeEvaluation(val tier: WakeTier, val remainder: String = "")
+
     companion object {
         private const val ASSET_MODEL_DIR = "vosk-model-en-in"
         private const val LOCAL_MODEL_DIR = "vosk-model-en-in"
         private const val MODEL_ZIP_URL =
             "https://alphacephei.com/vosk/models/vosk-model-small-en-in-0.4.zip"
         private const val SAMPLE_RATE = 16000.0f
-        internal const val EXPECTED_CHUNK_SIZE = 640 // 40ms @ 16kHz
-        internal const val PRE_ROLL_CHUNKS = 4       // 160ms lookback ring buffer
-        internal const val VAD_HANG_CHUNKS = 8       // 320ms hang time after speech ends
+        internal const val EXPECTED_CHUNK_SIZE = 320 // 20ms low-latency frame @ 16kHz
+        internal const val PRE_ROLL_CHUNKS = 12      // 240ms circular buffer
+        internal const val VAD_HANG_CHUNKS = 14      // 280ms hang time after speech ends
 
         private val strictWakeMatches = setOf(
             "vini",
@@ -209,20 +270,49 @@ class VoskWakeWordEngine private constructor(
             "we knee"
         )
 
-        internal fun matchesWakePhrase(cleanHeard: String, sensitivity: Float): Boolean {
-            if (cleanHeard.isBlank()) return false
-            val activePhrases = if (sensitivity >= 0.65f) {
-                strictWakeMatches + relaxedWakeMatches
+        internal fun isSpeechLikeFrame(rmsPct: Int, zcr: Float, minRmsFloor: Int): Boolean {
+            if (rmsPct < minRmsFloor) return false
+            // Human speech typically lives between ~0.015 and ~0.48 ZCR @ 16kHz;
+            // loud steady DC hum (<0.008) or pure white hiss (>0.65) is skipped in Stage 1.
+            return if (rmsPct >= minRmsFloor + 8) {
+                zcr in 0.005f..0.68f
             } else {
-                strictWakeMatches
-            }
-            return activePhrases.any { phrase ->
-                cleanHeard == phrase ||
-                    cleanHeard.startsWith("$phrase ") ||
-                    cleanHeard.endsWith(" $phrase") ||
-                    cleanHeard.contains(" $phrase ")
+                zcr in 0.015f..0.48f
             }
         }
+
+        internal fun evaluateWakeCandidate(cleanHeard: String, sensitivity: Float): WakeEvaluation {
+            if (cleanHeard.isBlank()) return WakeEvaluation(WakeTier.NONE)
+            val norm = cleanHeard.trim().lowercase()
+
+            for (phrase in strictWakeMatches) {
+                val remainder = matchWordBoundaryRemainder(norm, phrase)
+                if (remainder != null) {
+                    return WakeEvaluation(WakeTier.STRONG, remainder)
+                }
+            }
+            if (sensitivity >= 0.6f) {
+                for (phrase in relaxedWakeMatches) {
+                    val remainder = matchWordBoundaryRemainder(norm, phrase)
+                    if (remainder != null) {
+                        return WakeEvaluation(WakeTier.SOFT, remainder)
+                    }
+                }
+            }
+            return WakeEvaluation(WakeTier.NONE)
+        }
+
+        private fun matchWordBoundaryRemainder(text: String, phrase: String): String? {
+            if (text == phrase) return ""
+            if (text.startsWith("$phrase ")) return text.removePrefix("$phrase ").trim()
+            val idx = text.indexOf(" $phrase ")
+            if (idx >= 0) return text.substring(idx + phrase.length + 2).trim()
+            if (text.endsWith(" $phrase")) return ""
+            return null
+        }
+
+        internal fun matchesWakePhrase(cleanHeard: String, sensitivity: Float): Boolean =
+            evaluateWakeCandidate(cleanHeard, sensitivity).tier != WakeTier.NONE
 
         // Phonetic grammar strictly for "Vini" inside Vosk en-IN vocabulary
         private val GRAMMAR_PHRASES = listOf(

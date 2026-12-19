@@ -24,6 +24,8 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
 import android.os.Process
+import android.os.VibrationEffect
+import android.os.Vibrator
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
@@ -92,8 +94,8 @@ class RvWakeWordService : Service(), TextToSpeech.OnInitListener {
         const val EXTRA_WAKE_REMAINDER = "extra_wake_remainder"
 
         private const val SAMPLE_RATE = 16000
-        private const val FRAME_SIZE = 640 // 40ms low-chunk hotword frame @ 16kHz
-        private const val TTS_TAIL_GUARD_MS = 500L
+        private const val FRAME_SIZE = 320 // 20ms Stage-1 low-latency frame @ 16kHz
+        private const val TTS_TAIL_GUARD_MS = 320L
 
         private val _isRunning = MutableStateFlow(false)
         val isRunning: StateFlow<Boolean> = _isRunning.asStateFlow()
@@ -433,7 +435,8 @@ class RvWakeWordService : Service(), TextToSpeech.OnInitListener {
                         engine.sensitivity = wakeSensitivity
                     }
                     if (engine.processFrame(frame, read)) {
-                        mainHandler.post { onWakePhraseDetected() }
+                        val remainder = (engine as? VoskWakeWordEngine)?.lastDetectedRemainder.orEmpty()
+                        mainHandler.post { onWakePhraseDetected(remainder) }
                         break
                     }
                 } else if (read == AudioRecord.ERROR_DEAD_OBJECT || read == AudioRecord.ERROR_INVALID_OPERATION) {
@@ -444,7 +447,7 @@ class RvWakeWordService : Service(), TextToSpeech.OnInitListener {
                         if (running.get() && !paused.get() && !handlingCommand.get()) {
                             ensureEngineAndStartAudioLoop()
                         }
-                    }, 1800L)
+                    }, 1200L)
                     break
                 }
             }
@@ -468,19 +471,24 @@ class RvWakeWordService : Service(), TextToSpeech.OnInitListener {
             runCatching { rec.stop() }
             runCatching { rec.release() }
         }
+        // Brief wait so hardware mic handle releases cleanly before SpeechRecognizer starts
+        if (currentThread != null && currentThread !== Thread.currentThread()) {
+            runCatching { currentThread.join(100L) }
+        }
     }
 
-    private fun onWakePhraseDetected() {
+    private fun onWakePhraseDetected(initialRemainder: String = "") {
         if (!handlingCommand.compareAndSet(false, true)) return
         _assistantState.value = AssistantState.WAKE_DETECTED
-        // Release AudioRecord BEFORE TTS / SpeechRecognizer so mic never collides or self-triggers
+        // Instant haptic pulse + zero-delay mic release before command capture
+        pulseWakeHaptic()
         stopOfflineAudioLoop()
         requestCommandAudioFocus()
 
         sendBroadcast(
             Intent(ACTION_WAKE_TRIGGERED)
                 .setPackage(packageName)
-                .putExtra(EXTRA_WAKE_REMAINDER, "")
+                .putExtra(EXTRA_WAKE_REMAINDER, initialRemainder)
         )
 
         val isLocked = RvActionExecutor.isDeviceLocked(applicationContext)
@@ -489,30 +497,41 @@ class RvWakeWordService : Service(), TextToSpeech.OnInitListener {
         val ov = overlay
         val usingOverlay = !isLocked && ov?.canShow() == true
         if (isLocked) {
-            showHeadsUpPopupNotification(AarviPersona.WAKE_REPLY, useFullScreenIntent = true)
+            showHeadsUpPopupNotification("Bolo...", useFullScreenIntent = true)
             openMainActivity()
         } else if (usingOverlay) {
             ov?.show(
-                title = "${AarviPersona.NAME} · Ready",
-                message = AarviPersona.WAKE_REPLY,
+                title = "Vini",
+                message = if (initialRemainder.length >= 3) initialRemainder else "Bolo...",
                 isActiveListening = true
             )
         } else {
-            showHeadsUpPopupNotification(AarviPersona.WAKE_REPLY, useFullScreenIntent = false)
+            showHeadsUpPopupNotification("Bolo...", useFullScreenIntent = false)
         }
 
+        // One-shot command support: "Vini YouTube kholo" skips waiting for a second listen cycle
+        if (initialRemainder.length >= 3) {
+            executeBackgroundCommand(initialRemainder, usingOverlay)
+            return
+        }
+
+        // Open command mic IMMEDIATELY (zero blocking TTS wait — matches Siri/Hey Google speed)
         serviceScope.launch {
             val settings = settingsRepo.settingsFlow.first()
             val online = RvActionExecutor.isOnline(applicationContext)
             val useOfflineCmd = settings.operatingMode == OperatingMode.OFFLINE_ONLY || !online
-            if (settings.autoSpeak && ttsReady) {
-                speakAndThen(AarviPersona.WAKE_REPLY, settings.language.speechLocale, settings.speechRate) {
-                    mainHandler.post {
-                        startCommandCapture(settings.language.speechLocale, usingOverlay, useOfflineCmd)
-                    }
-                }
+            startCommandCapture(settings.language.speechLocale, usingOverlay, useOfflineCmd)
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun pulseWakeHaptic() {
+        runCatching {
+            val vib = getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator ?: return
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                vib.vibrate(VibrationEffect.createOneShot(18L, 100))
             } else {
-                startCommandCapture(settings.language.speechLocale, usingOverlay, useOfflineCmd)
+                vib.vibrate(18L)
             }
         }
     }
@@ -586,9 +605,9 @@ class RvWakeWordService : Service(), TextToSpeech.OnInitListener {
             try {
                 while (running.get() && handlingCommand.get() && !Thread.currentThread().isInterrupted) {
                     val now = System.currentTimeMillis()
-                    if (now - startedAt > 7500L) break
-                    if (heardAnything && now - lastVoiceAt > 1500L) break
-                    if (!heardAnything && now - startedAt > 5000L) break
+                    if (now - startedAt > 6000L) break
+                    if (heardAnything && now - lastVoiceAt > 700L) break
+                    if (!heardAnything && now - startedAt > 3500L) break
 
                     val read = audioRecord.read(frame, 0, frame.size)
                     if (read <= 0) continue
@@ -599,7 +618,7 @@ class RvWakeWordService : Service(), TextToSpeech.OnInitListener {
                         sumSq += s * s
                     }
                     val rmsPct = (sqrt(sumSq / read) * 420.0).toInt().coerceIn(0, 100)
-                    if (rmsPct >= 10) {
+                    if (rmsPct >= 9) {
                         heardAnything = true
                         lastVoiceAt = now
                     }
@@ -609,12 +628,14 @@ class RvWakeWordService : Service(), TextToSpeech.OnInitListener {
                     val key = if (isFinal) "text" else "partial"
                     val txt = runCatching { JSONObject(json).optString(key).trim() }.getOrDefault("")
                     if (txt.isNotBlank() && txt != "[unk]") {
-                        bestText = txt
+                        if (txt != bestText) {
+                            bestText = txt
+                            if (usingOverlay) {
+                                overlay?.show("Vini", txt, isActiveListening = true)
+                            }
+                        }
                         heardAnything = true
                         lastVoiceAt = now
-                        if (usingOverlay) {
-                            overlay?.show("${AarviPersona.NAME} · Offline", txt, isActiveListening = true)
-                        }
                     }
                     if (isFinal && bestText.isNotBlank()) break
                 }
@@ -700,6 +721,9 @@ class RvWakeWordService : Service(), TextToSpeech.OnInitListener {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, localeTag)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, false)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 300L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 650L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 550L)
         }
         runCatching { sr.startListening(intent) }.onFailure {
             listenForOfflineCommandWithVosk(usingOverlay)
@@ -831,7 +855,7 @@ class RvWakeWordService : Service(), TextToSpeech.OnInitListener {
         } else {
             showHeadsUpPopupNotification(message)
         }
-        resumeStandbyAfterDelay(holdMs.coerceAtMost(2400L))
+        resumeStandbyAfterDelay(holdMs.coerceAtMost(1400L))
     }
 
     private fun resumeStandbyAfterDelay(delayMs: Long) {
@@ -880,7 +904,7 @@ class RvWakeWordService : Service(), TextToSpeech.OnInitListener {
         // Safety fallback if a device TTS engine drops onDone
         mainHandler.postDelayed({
             if (completed.compareAndSet(false, true)) after()
-        }, 9000L)
+        }, 4500L)
     }
 
     private fun cancelActiveCommandAndResume() {
