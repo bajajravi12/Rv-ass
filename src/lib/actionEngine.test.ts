@@ -1,0 +1,123 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  VoiceBarsEngine,
+  buildSafeGoogleSearchUrl,
+  buildSafeYouTubeSearchUrl,
+  isSensitiveField,
+  matchWakeWord,
+  resolveAndroidApp,
+  sanitizeScreenNodes,
+  validateExternalUrl,
+  validateToolAction,
+} from './actionEngine';
+
+const ALL_PERMS = {
+  screenShare: true,
+  accessibility: true,
+  confirmSensitiveActions: true,
+};
+
+test('resolveAndroidApp matches English, Hindi, and package names', () => {
+  assert.equal(resolveAndroidApp('Chrome'), 'chrome');
+  assert.equal(resolveAndroidApp('क्रोम'), 'chrome');
+  assert.equal(resolveAndroidApp('com.whatsapp'), 'whatsapp');
+  assert.equal(resolveAndroidApp('यूट्यूब'), 'youtube');
+  assert.equal(resolveAndroidApp('सेटिंग्स'), 'settings');
+  assert.equal(resolveAndroidApp('unknown_shell_app'), null);
+});
+
+test('validateExternalUrl enforces https and blocks local/private hosts', () => {
+  assert.equal(validateExternalUrl('https://rsmssb.rajasthan.gov.in/').ok, true);
+  assert.equal(validateExternalUrl('http://example.com').ok, false);
+  assert.equal(validateExternalUrl('javascript:alert(1)').ok, false);
+  assert.equal(validateExternalUrl('file:///etc/passwd').ok, false);
+  assert.equal(validateExternalUrl('https://localhost:3000').ok, false);
+  assert.equal(validateExternalUrl('https://192.168.1.10/admin').ok, false);
+});
+
+test('validateToolAction rejects unallowlisted shell/arbitrary actions', () => {
+  const res = validateToolAction('run_shell_command', { cmd: 'rm -rf /' }, ALL_PERMS);
+  assert.equal(res.valid, false);
+  assert.match(res.reason ?? '', /allowlist/i);
+});
+
+test('validateToolAction enforces screenShare and accessibility consent', () => {
+  const deniedScreen = validateToolAction('read_screen', {}, {
+    ...ALL_PERMS,
+    screenShare: false,
+  });
+  assert.equal(deniedScreen.valid, false);
+  assert.equal(deniedScreen.requiresPermission, 'screen_share');
+
+  const deniedTap = validateToolAction('click_element', { label: 'Search' }, {
+    ...ALL_PERMS,
+    accessibility: false,
+  });
+  assert.equal(deniedTap.valid, false);
+  assert.equal(deniedTap.requiresPermission, 'accessibility');
+});
+
+test('validateToolAction blocks tapping sensitive fields and masks OTP/password nodes', () => {
+  assert.equal(isSensitiveField('Enter OTP'), true);
+  assert.equal(isSensitiveField('Bank Password'), true);
+  assert.equal(isSensitiveField('Search videos'), false);
+
+  const blockedTap = validateToolAction('click_element', { label: 'Password field' }, ALL_PERMS);
+  assert.equal(blockedTap.valid, false);
+
+  const masked = sanitizeScreenNodes([
+    { id: '1', label: 'OTP Code', role: 'input', value: '482910' },
+    { id: '2', label: 'Search Bar', role: 'input', value: 'Rajasthan JEN syllabus' },
+  ]);
+  assert.equal(masked[0].sensitive, true);
+  assert.match(masked[0].value ?? '', /REDACTED/);
+  assert.equal(masked[1].value, 'Rajasthan JEN syllabus');
+});
+
+test('validateToolAction forces confirmation on prepare_message', () => {
+  const res = validateToolAction(
+    'prepare_message',
+    { recipient: 'Ravi', message: 'Meeting 5 baje hai' },
+    ALL_PERMS,
+  );
+  assert.equal(res.valid, true);
+  assert.equal(res.requiresConfirmation, true);
+  assert.match(res.confirmationPrompt ?? '', /Ravi/);
+});
+
+test('matchWakeWord detects English, Hinglish, and Devanagari phrases', () => {
+  const en = matchWakeWord('Hello RV open Chrome please', 'hello rv', 0.7);
+  assert.equal(en.matched, true);
+  assert.equal(en.remainder, 'open chrome please');
+
+  const hi = matchWakeWord('हेलो आरवी यूट्यूब खोलो', 'hello rv', 0.7);
+  assert.equal(hi.matched, true);
+  assert.equal(hi.remainder, 'यूट्यूब खोलो');
+
+  const miss = matchWakeWord('What is the weather today', 'hello rv', 0.5);
+  assert.equal(miss.matched, false);
+});
+
+test('buildSafe search URLs encode parameters cleanly', () => {
+  assert.equal(
+    buildSafeGoogleSearchUrl('Rajasthan JEN syllabus'),
+    'https://www.google.com/search?q=Rajasthan%20JEN%20syllabus',
+  );
+  assert.equal(
+    buildSafeYouTubeSearchUrl('SSC JE civil lecture'),
+    'https://www.youtube.com/results?search_query=SSC%20JE%20civil%20lecture',
+  );
+});
+
+test('VoiceBarsEngine critically damped spring rises and settles cleanly', () => {
+  const bars = new VoiceBarsEngine(5);
+  assert.equal(bars.setLevels([1, 0.5, 0.25, 0, 0.8], 0), true);
+  bars.advance(52);
+  assert.ok(bars.heights[0] > 0.2 && bars.heights[0] < 1);
+  bars.advance(500);
+  assert.ok(Math.abs(bars.heights[0] - 1) < 0.02);
+  bars.setLevels([0, 0, 0, 0, 0], 510);
+  bars.advance(1000);
+  assert.equal(bars.heights[0], 0);
+});

@@ -1,0 +1,6 @@
+{
+  "name": "RV Assistant",
+  "description": "Independent Android voice assistant workbench forked from Joyride with Google Gemini function calling, Hindi/English/Hinglish voice controls, wake-word engine, and Android automation blueprint.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
