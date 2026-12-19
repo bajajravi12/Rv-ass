@@ -3,6 +3,7 @@ import { AssistantView } from './components/AssistantView';
 import { AuditView } from './components/AuditView';
 import { BlueprintView } from './components/BlueprintView';
 import { Header } from './components/Header';
+import { OfflineIndicator } from './components/PWAInstallBanner';
 import { SettingsView } from './components/SettingsView';
 import { INITIAL_TEST_CHECKLIST } from './data/rvBlueprint';
 import { APP_TITLES, INITIAL_DEVICE_STATE, getScreenNodes } from './data/virtualScreens';
@@ -1022,6 +1023,8 @@ export default function App() {
           />
         )}
       </main>
+
+      <OfflineIndicator />
     </div>
   );
 }

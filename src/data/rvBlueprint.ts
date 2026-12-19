@@ -364,6 +364,51 @@ class RvAccessibilityService : AccessibilityService() {
     }
 }`,
   },
+  {
+    id: 'github-actions-apk',
+    filename: 'build-apk.yml',
+    targetPath: '.github/workflows/build-apk.yml',
+    language: 'markdown',
+    phase: 'Phase 10 · Cloud Android APK Builder',
+    summary: 'Push your fork to GitHub and this workflow builds a real downloadable Android APK automatically using JDK 21 and Android SDK 37 — zero laptop needed.',
+    content: `name: Build RV Assistant APK
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build-android:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK 37 & Build Tools
+        run: |
+          sdkmanager "platforms;android-37" "build-tools;36.0.0"
+
+      - name: Grant Gradle permission & build Debug APK
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug
+
+      - name: Upload RV Assistant APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: rv-assistant-debug-apk
+          path: app/build/outputs/apk/debug/*.apk`,
+  },
 ];
 
 export const INITIAL_TEST_CHECKLIST: TestChecklistItem[] = [

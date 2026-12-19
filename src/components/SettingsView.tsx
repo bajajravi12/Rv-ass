@@ -5,6 +5,7 @@ import type {
   GeminiTestResult,
   VoiceLanguage,
 } from '../lib/types';
+import { PWAInstallButton } from './PWAInstallBanner';
 
 interface SettingsViewProps {
   settings: AssistantSettings;
@@ -35,6 +36,19 @@ export function SettingsView({
           Configure Gemini model selection, Hindi/English/Hinglish speech, wake-word behavior, and explicit automation consent.
         </p>
       </div>
+
+      {/* Install Mobile App (PWA) */}
+      <section className="flex flex-col justify-between gap-4 rounded-2xl border border-[var(--border-hairline)] bg-white p-6 sm:flex-row sm:items-center">
+        <div>
+          <h2 className="font-display text-base font-semibold text-[var(--text-primary)]">
+            Install RV Assistant App
+          </h2>
+          <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
+            Install directly on Android or iPhone home screen in standalone mode. For native Accessibility APK builds, use the GitHub Actions workflow in Blueprint.
+          </p>
+        </div>
+        <PWAInstallButton />
+      </section>
 
       {/* Gemini Server Connection */}
       <section className="rounded-2xl border border-[var(--border-hairline)] bg-white p-6 space-y-4">

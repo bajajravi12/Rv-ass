@@ -23,6 +23,7 @@ import type {
   VirtualDeviceState,
 } from '../lib/types';
 import { VirtualAndroid } from './VirtualAndroid';
+import { PWAInstallButton } from './PWAInstallBanner';
 import { VoiceVisualizer } from './VoiceVisualizer';
 
 interface AssistantViewProps {
@@ -125,7 +126,8 @@ export function AssistantView({
                 </div>
               </div>
 
-              <div className="flex items-center gap-2 shrink-0">
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <PWAInstallButton compact />
                 <button
                   type="button"
                   onClick={onToggleWakeWord}
