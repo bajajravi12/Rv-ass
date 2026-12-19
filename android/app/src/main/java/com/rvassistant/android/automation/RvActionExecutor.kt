@@ -3,9 +3,20 @@ package com.rvassistant.android.automation
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageManager
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraManager
+import android.media.AudioManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
+import android.os.BatteryManager
 import android.os.Build
+import android.os.SystemClock
+import android.provider.AlarmClock
 import android.provider.Settings
+import android.view.KeyEvent
 import com.rvassistant.android.data.DirectGeminiClient
 import com.rvassistant.android.data.GeminiBackendClient
 import com.rvassistant.android.data.SearchResponse
@@ -13,9 +24,13 @@ import com.rvassistant.android.model.ActionOutcome
 import com.rvassistant.android.model.ActionStatus
 import com.rvassistant.android.model.AssistantSettings
 import com.rvassistant.android.model.ConnectionMode
+import com.rvassistant.android.model.OperatingMode
 import com.rvassistant.android.model.PendingMessageConfirmation
 import com.rvassistant.android.model.ToolCall
 import com.rvassistant.android.security.RvSecurityPolicy
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /**
  * Executes validated Gemini tool calls directly on the real Android device.
@@ -26,6 +41,22 @@ class RvActionExecutor(
     private val backendClient: GeminiBackendClient,
     private val directClient: DirectGeminiClient
 ) {
+
+    @Volatile
+    private var torchEnabled: Boolean = false
+
+    companion object {
+        fun isOnline(context: Context): Boolean {
+            return runCatching {
+                val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                    ?: return@runCatching false
+                val network = cm.activeNetwork ?: return@runCatching false
+                val caps = cm.getNetworkCapabilities(network) ?: return@runCatching false
+                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                    caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+            }.getOrDefault(false)
+        }
+    }
 
     suspend fun execute(
         call: ToolCall,
@@ -206,14 +237,76 @@ class RvActionExecutor(
                     ok = true,
                     status = ActionStatus.AWAITING_CONFIRMATION,
                     summary = "Draft prepared for $recipient. Waiting for explicit approval before opening WhatsApp.",
-                    speechText = "$recipient ke liye message ready hai. Approve karne par WhatsApp draft khul jayega.",
+                    speechText = "Boss, $recipient ke liye message ready hai. Approve karne par WhatsApp draft khul jayega.",
                     requiresConfirmation = PendingMessageConfirmation(
                         id = call.id,
                         recipient = recipient,
                         message = message,
-                        prompt = "Open WhatsApp draft to $recipient with message:\n\"$message\"?\n\nYou will still tap Send inside WhatsApp."
+                        prompt = "Open WhatsApp draft to $recipient with message:\n\"$message\"?\n\nYou will still tap Send inside WhatsApp.",
+                        kind = "message"
                     )
                 )
+            }
+
+            "prepare_call" -> {
+                val recipient = call.args["recipient"]?.toString()?.trim().orEmpty()
+                val phone = call.args["phone"]?.toString()?.filter { it.isDigit() || it == '+' }.orEmpty()
+                val label = recipient.ifBlank { phone }
+                ActionOutcome(
+                    ok = true,
+                    status = ActionStatus.AWAITING_CONFIRMATION,
+                    summary = "Call dialer draft prepared for $label. Waiting for Boss confirmation.",
+                    speechText = "Boss, $label ko call lagane ke liye dialer kholne ki permission do.",
+                    requiresConfirmation = PendingMessageConfirmation(
+                        id = call.id,
+                        recipient = label,
+                        message = phone,
+                        prompt = if (phone.isNotBlank()) {
+                            "Open Phone dialer for $label ($phone)?\n\nYou will tap the Call button yourself."
+                        } else {
+                            "Open Phone dialer to search and call $label?"
+                        },
+                        targetApp = "phone",
+                        kind = "call"
+                    )
+                )
+            }
+
+            "toggle_flashlight" -> {
+                val state = call.args["state"]?.toString()?.lowercase()?.trim().orEmpty().ifBlank { "toggle" }
+                controlFlashlight(state)
+            }
+
+            "set_alarm" -> {
+                val hour = (call.args["hour"] as? Number)?.toInt() ?: call.args["hour"]?.toString()?.toIntOrNull() ?: 7
+                val minute = (call.args["minute"] as? Number)?.toInt() ?: call.args["minute"]?.toString()?.toIntOrNull() ?: 0
+                val label = call.args["label"]?.toString()?.trim().orEmpty().ifBlank { "AARVI Alarm" }
+                setAlarm(hour, minute, label)
+            }
+
+            "set_timer" -> {
+                val seconds = (call.args["seconds"] as? Number)?.toInt() ?: call.args["seconds"]?.toString()?.toIntOrNull() ?: 60
+                val label = call.args["label"]?.toString()?.trim().orEmpty().ifBlank { "AARVI Timer" }
+                setTimer(seconds, label)
+            }
+
+            "adjust_volume" -> {
+                val action = call.args["action"]?.toString()?.lowercase()?.trim().orEmpty().ifBlank { "panel" }
+                adjustVolume(action)
+            }
+
+            "get_battery_status" -> readBatteryStatus()
+
+            "get_datetime" -> readDateTime()
+
+            "media_control" -> {
+                val action = call.args["action"]?.toString()?.lowercase()?.trim().orEmpty().ifBlank { "play_pause" }
+                dispatchMediaControl(action)
+            }
+
+            "open_settings" -> {
+                val page = call.args["page"]?.toString()?.lowercase()?.trim().orEmpty().ifBlank { "main" }
+                openSettingsPage(page)
             }
 
             else -> ActionOutcome(false, ActionStatus.BLOCKED, "Action not supported.")
@@ -221,10 +314,36 @@ class RvActionExecutor(
     }
 
     /**
-     * Opens a pre-filled WhatsApp / share draft ONLY after explicit user approval.
-     * Never claims the message was already sent.
+     * Opens a pre-filled WhatsApp/Share draft OR Phone dialer ONLY after explicit user approval.
+     * Never silently sends a message or places a call.
      */
     fun launchApprovedMessageDraft(confirmation: PendingMessageConfirmation): ActionOutcome {
+        if (confirmation.kind == "call") {
+            val uri = if (confirmation.message.isNotBlank()) {
+                Uri.parse("tel:${confirmation.message}")
+            } else {
+                null
+            }
+            val dialIntent = if (uri != null) {
+                Intent(Intent.ACTION_DIAL, uri)
+            } else {
+                Intent(Intent.ACTION_DIAL)
+            }.apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            return runCatching {
+                context.startActivity(dialIntent)
+                ActionOutcome(
+                    ok = true,
+                    status = ActionStatus.EXECUTED,
+                    summary = "Opened Phone dialer for ${confirmation.recipient}. Tap Call to dial.",
+                    speechText = "Ho gaya Boss! Dialer khol diya hai."
+                )
+            }.getOrElse {
+                ActionOutcome(false, ActionStatus.FAILED, "Could not open Phone dialer.")
+            }
+        }
+
         val waUrl = RvSecurityPolicy.buildWhatsAppDraftUrl(confirmation.message)
         val waIntent = Intent(Intent.ACTION_VIEW, Uri.parse(waUrl)).apply {
             setPackage("com.whatsapp")
@@ -236,6 +355,7 @@ class RvActionExecutor(
                 ok = true,
                 status = ActionStatus.EXECUTED,
                 summary = "Opened draft in WhatsApp for ${confirmation.recipient}. Tap Send inside WhatsApp to deliver.",
+                speechText = "Ho gaya Boss! WhatsApp draft khol diya hai.",
                 externalUrl = waUrl
             )
         } catch (_: ActivityNotFoundException) {
@@ -345,6 +465,9 @@ class RvActionExecutor(
         query: String? = null,
         url: String? = null
     ): SearchResponse {
+        if (settings.operatingMode == OperatingMode.OFFLINE_ONLY || !isOnline(context)) {
+            return SearchResponse(ok = false, error = "Offline mode — skipping online search.")
+        }
         val modelId = settings.effectiveModelId()
         return if (settings.connectionMode == ConnectionMode.DIRECT_KEY) {
             directClient.searchOrSummarize(
@@ -473,5 +596,235 @@ class RvActionExecutor(
         } else {
             ActionOutcome(false, ActionStatus.FAILED, "Could not open Android system panel.")
         }
+    }
+
+    private fun controlFlashlight(state: String): ActionOutcome {
+        val hasFlash = context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_FLASH)
+        if (!hasFlash) {
+            return ActionOutcome(
+                ok = false,
+                status = ActionStatus.FAILED,
+                summary = "Flashlight hardware not available on this device.",
+                speechText = "Boss, is phone mein flashlight available nahi hai."
+            )
+        }
+        val cameraManager = context.getSystemService(Context.CAMERA_SERVICE) as? CameraManager
+            ?: return ActionOutcome(false, ActionStatus.FAILED, "CameraManager unavailable.")
+        val cameraId = runCatching {
+            cameraManager.cameraIdList.firstOrNull { id ->
+                val chars = cameraManager.getCameraCharacteristics(id)
+                val flashAvailable = chars.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+                val lensFacing = chars.get(CameraCharacteristics.LENS_FACING)
+                flashAvailable && lensFacing == CameraCharacteristics.LENS_FACING_BACK
+            } ?: cameraManager.cameraIdList.firstOrNull { id ->
+                cameraManager.getCameraCharacteristics(id).get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+            }
+        }.getOrNull()
+
+        if (cameraId == null) {
+            return ActionOutcome(
+                ok = false,
+                status = ActionStatus.FAILED,
+                summary = "No camera flash unit found.",
+                speechText = "Boss, torch access nahi mil paya."
+            )
+        }
+
+        val target = when (state) {
+            "on" -> true
+            "off" -> false
+            else -> !torchEnabled
+        }
+
+        return try {
+            cameraManager.setTorchMode(cameraId, target)
+            torchEnabled = target
+            val label = if (target) "ON" else "OFF"
+            ActionOutcome(
+                ok = true,
+                status = ActionStatus.EXECUTED,
+                summary = "Flashlight turned $label.",
+                speechText = if (target) "Ho gaya Boss, torch on hai!" else "Ho gaya Boss, torch off hai!"
+            )
+        } catch (e: Exception) {
+            ActionOutcome(
+                ok = false,
+                status = ActionStatus.FAILED,
+                summary = "Android refused flashlight toggle: ${e.message ?: "camera busy"}",
+                speechText = "Boss, torch toggle nahi ho paya. Camera kisi aur app mein open ho sakta hai."
+            )
+        }
+    }
+
+    private fun setAlarm(hour: Int, minute: Int, label: String): ActionOutcome {
+        val intent = Intent(AlarmClock.ACTION_SET_ALARM).apply {
+            putExtra(AlarmClock.EXTRA_HOUR, hour)
+            putExtra(AlarmClock.EXTRA_MINUTES, minute)
+            putExtra(AlarmClock.EXTRA_MESSAGE, label)
+            putExtra(AlarmClock.EXTRA_SKIP_UI, false)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        val formatted = String.format(Locale.getDefault(), "%02d:%02d", hour, minute)
+        return runCatching {
+            context.startActivity(intent)
+            ActionOutcome(
+                ok = true,
+                status = ActionStatus.EXECUTED,
+                summary = "Opened Clock to set alarm for $formatted ($label).",
+                speechText = "Ho gaya Boss! $formatted ka alarm set kar diya hai."
+            )
+        }.getOrElse {
+            ActionOutcome(
+                ok = false,
+                status = ActionStatus.FAILED,
+                summary = "No compatible Clock app available to set alarm.",
+                speechText = "Boss, alarm app open nahi ho paya."
+            )
+        }
+    }
+
+    private fun setTimer(seconds: Int, label: String): ActionOutcome {
+        val intent = Intent(AlarmClock.ACTION_SET_TIMER).apply {
+            putExtra(AlarmClock.EXTRA_LENGTH, seconds)
+            putExtra(AlarmClock.EXTRA_MESSAGE, label)
+            putExtra(AlarmClock.EXTRA_SKIP_UI, false)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        val friendly = if (seconds >= 60 && seconds % 60 == 0) "${seconds / 60} minute" else "$seconds second"
+        return runCatching {
+            context.startActivity(intent)
+            ActionOutcome(
+                ok = true,
+                status = ActionStatus.EXECUTED,
+                summary = "Opened Clock to start $friendly timer.",
+                speechText = "Ho gaya Boss! $friendly ka timer laga diya hai."
+            )
+        }.getOrElse {
+            ActionOutcome(
+                ok = false,
+                status = ActionStatus.FAILED,
+                summary = "No compatible Clock app available to start timer.",
+                speechText = "Boss, timer app open nahi ho paya."
+            )
+        }
+    }
+
+    private fun adjustVolume(action: String): ActionOutcome {
+        if (action == "panel") return openSystemPanel("volume")
+        val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+            ?: return ActionOutcome(false, ActionStatus.FAILED, "AudioManager unavailable.")
+        return try {
+            val stream = AudioManager.STREAM_MUSIC
+            when (action) {
+                "up" -> {
+                    am.adjustStreamVolume(stream, AudioManager.ADJUST_RAISE, AudioManager.FLAG_SHOW_UI)
+                    ActionOutcome(true, ActionStatus.EXECUTED, "Media volume increased.", "Ho gaya Boss, volume badha diya.")
+                }
+                "down" -> {
+                    am.adjustStreamVolume(stream, AudioManager.ADJUST_LOWER, AudioManager.FLAG_SHOW_UI)
+                    ActionOutcome(true, ActionStatus.EXECUTED, "Media volume decreased.", "Ho gaya Boss, volume kam kar diya.")
+                }
+                "mute" -> {
+                    am.adjustStreamVolume(stream, AudioManager.ADJUST_MUTE, AudioManager.FLAG_SHOW_UI)
+                    ActionOutcome(true, ActionStatus.EXECUTED, "Media volume muted.", "Ho gaya Boss, volume mute kar diya.")
+                }
+                "unmute" -> {
+                    am.adjustStreamVolume(stream, AudioManager.ADJUST_UNMUTE, AudioManager.FLAG_SHOW_UI)
+                    ActionOutcome(true, ActionStatus.EXECUTED, "Media volume unmuted.", "Ho gaya Boss, volume unmute kar diya.")
+                }
+                "max" -> {
+                    val max = am.getStreamMaxVolume(stream)
+                    am.setStreamVolume(stream, max, AudioManager.FLAG_SHOW_UI)
+                    ActionOutcome(true, ActionStatus.EXECUTED, "Media volume set to maximum ($max).", "Ho gaya Boss, volume full kar diya.")
+                }
+                else -> openSystemPanel("volume")
+            }
+        } catch (e: Exception) {
+            ActionOutcome(false, ActionStatus.FAILED, "Could not adjust volume: ${e.message}")
+        }
+    }
+
+    private fun readBatteryStatus(): ActionOutcome {
+        val bm = context.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
+        val pctFromMgr = bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: -1
+        val sticky = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        val status = sticky?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
+        val charging = status == BatteryManager.BATTERY_STATUS_CHARGING || status == BatteryManager.BATTERY_STATUS_FULL
+        val pct = if (pctFromMgr in 0..100) {
+            pctFromMgr
+        } else {
+            val level = sticky?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+            val scale = sticky?.getIntExtra(BatteryManager.EXTRA_SCALE, -1) ?: -1
+            if (level >= 0 && scale > 0) (level * 100) / scale else -1
+        }
+        return if (pct in 0..100) {
+            val chgText = if (charging) "charging par hai" else "charging par nahi hai"
+            val enChg = if (charging) "charging" else "not charging"
+            ActionOutcome(
+                ok = true,
+                status = ActionStatus.EXECUTED,
+                summary = "Battery: $pct% ($enChg).",
+                speechText = "Boss, battery $pct percent hai aur abhi $chgText."
+            )
+        } else {
+            ActionOutcome(false, ActionStatus.FAILED, "Battery percentage unavailable.")
+        }
+    }
+
+    private fun readDateTime(): ActionOutcome {
+        val now = Date()
+        val timeText = SimpleDateFormat("hh:mm a", Locale.getDefault()).format(now)
+        val dateText = SimpleDateFormat("EEEE, dd MMMM yyyy", Locale.getDefault()).format(now)
+        return ActionOutcome(
+            ok = true,
+            status = ActionStatus.EXECUTED,
+            summary = "Current time: $timeText · $dateText.",
+            speechText = "Boss, abhi $timeText ho rahe hain, aur aaj $dateText hai."
+        )
+    }
+
+    private fun dispatchMediaControl(action: String): ActionOutcome {
+        val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+            ?: return ActionOutcome(false, ActionStatus.FAILED, "AudioManager unavailable.")
+        val keyCode = when (action) {
+            "play" -> KeyEvent.KEYCODE_MEDIA_PLAY
+            "pause" -> KeyEvent.KEYCODE_MEDIA_PAUSE
+            "next" -> KeyEvent.KEYCODE_MEDIA_NEXT
+            "previous" -> KeyEvent.KEYCODE_MEDIA_PREVIOUS
+            else -> KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
+        }
+        return runCatching {
+            val t = SystemClock.uptimeMillis()
+            am.dispatchMediaKeyEvent(KeyEvent(t, t, KeyEvent.ACTION_DOWN, keyCode, 0))
+            am.dispatchMediaKeyEvent(KeyEvent(t, t + 10, KeyEvent.ACTION_UP, keyCode, 0))
+            ActionOutcome(
+                ok = true,
+                status = ActionStatus.EXECUTED,
+                summary = "Sent media key: $action.",
+                speechText = "Ho gaya Boss!"
+            )
+        }.getOrElse {
+            ActionOutcome(false, ActionStatus.FAILED, "Could not send media control event.")
+        }
+    }
+
+    private fun openSettingsPage(page: String): ActionOutcome {
+        val action = when (page) {
+            "wifi" -> Settings.ACTION_WIFI_SETTINGS
+            "bluetooth" -> Settings.ACTION_BLUETOOTH_SETTINGS
+            "display" -> Settings.ACTION_DISPLAY_SETTINGS
+            "sound" -> Settings.ACTION_SOUND_SETTINGS
+            "battery" -> Settings.ACTION_BATTERY_SAVER_SETTINGS
+            "apps" -> Settings.ACTION_APPLICATION_SETTINGS
+            "accessibility" -> Settings.ACTION_ACCESSIBILITY_SETTINGS
+            "date" -> Settings.ACTION_DATE_SETTINGS
+            else -> Settings.ACTION_SETTINGS
+        }
+        return launchSettingsIntent(
+            intent = Intent(action),
+            fallback = Intent(Settings.ACTION_SETTINGS),
+            summary = "Opened Android $page settings.",
+            speech = "Ho gaya Boss, settings khol di hain."
+        )
     }
 }

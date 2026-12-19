@@ -34,6 +34,25 @@ enum class GeminiModel(val id: String, val label: String) {
     }
 }
 
+enum class OperatingMode(val code: String, val label: String) {
+    HYBRID("hybrid", "Hybrid (Offline + Online)"),
+    OFFLINE_ONLY("offline_only", "Offline Only (Local Engine)");
+
+    companion object {
+        fun fromCode(code: String): OperatingMode =
+            entries.firstOrNull { it.code == code } ?: HYBRID
+    }
+}
+
+enum class AssistantState(val label: String) {
+    STANDBY("Standby"),
+    WAKE_DETECTED("Wake Detected"),
+    LISTENING("Listening"),
+    PROCESSING("Processing"),
+    SPEAKING("Speaking"),
+    ERROR("Error")
+}
+
 enum class MainTab(val label: String) {
     ASSISTANT("Assistant"),
     PERMISSIONS("Permissions"),
@@ -85,7 +104,8 @@ data class PendingMessageConfirmation(
     val recipient: String,
     val message: String,
     val prompt: String,
-    val targetApp: String = "whatsapp"
+    val targetApp: String = "whatsapp",
+    val kind: String = "message" // "message" or "call"
 )
 
 data class BackendTestResult(
@@ -99,11 +119,12 @@ data class BackendTestResult(
 data class AssistantSettings(
     val backendBaseUrl: String,
     val connectionMode: ConnectionMode = ConnectionMode.DIRECT_KEY,
+    val operatingMode: OperatingMode = OperatingMode.HYBRID,
     val model: GeminiModel = GeminiModel.HELIUM,
     val customDirectModelId: String = "",
     val language: VoiceLanguage = VoiceLanguage.HINGLISH,
     val speechRate: Float = 1.0f,
-    val wakeWordPhrase: String = "Hello RV",
+    val wakeWordPhrase: String = "Only Rv",
     val wakeWordSensitivity: Float = 0.7f,
     val wakeWordEnabled: Boolean = false,
     val autoSpeak: Boolean = true,
@@ -138,7 +159,10 @@ data class DeviceStatus(
     val foregroundAppLabel: String = "",
     val batteryUnrestricted: Boolean = false,
     val wakeServiceRunning: Boolean = false,
-    val wakeEngineStatus: String = "Mic permission required for wake word"
+    val wakeEngineStatus: String = "Mic permission required for wake word",
+    val modelStatus: String = "Not checked",
+    val assistantState: AssistantState = AssistantState.STANDBY,
+    val isOnline: Boolean = true
 )
 
 data class ActionOutcome(
@@ -150,3 +174,15 @@ data class ActionOutcome(
     val requiresConfirmation: PendingMessageConfirmation? = null,
     val sources: List<GroundedSource> = emptyList()
 )
+
+object AarviPersona {
+    const val NAME = "AARVI"
+    const val DEFAULT_WAKE_PHRASE = "Only Rv"
+    const val WAKE_REPLY = "Haan Boss!"
+    const val UNDERSTOOD_REPLY = "Okay Boss!"
+    const val DONE_REPLY = "Ho gaya Boss!"
+    const val WAITING_REPLY = "Bolo Boss!"
+    const val UNCLEAR_REPLY = "Boss, dobara bolo."
+    const val OFFLINE_REPLY = "Boss, abhi internet nahi hai. Main offline mode mein hoon."
+    const val OFFLINE_ONLY_REPLY = "Boss, main abhi offline mode mein hoon. Local commands hi chala sakti hoon."
+}

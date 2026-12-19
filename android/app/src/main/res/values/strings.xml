@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">RV Assistant</string>
-    <string name="accessibility_service_label">RV Assistant Controls</string>
-    <string name="accessibility_service_description">Allows RV Assistant to read non-sensitive visible text, identify clickable buttons, scroll, go back, and enter text into non-sensitive fields only when you ask. Passwords, OTPs, PINs, and card fields are automatically masked and never read or uploaded.</string>
+    <string name="accessibility_service_label">RV Assistant (AARVI) Controls</string>
+    <string name="accessibility_service_description">Allows RV Assistant (AARVI) to read non-sensitive visible text, identify clickable buttons, scroll, go back, lock screen, and enter text into non-sensitive fields only when you ask. Passwords, OTPs, PINs, and card fields are automatically masked and never read or uploaded.</string>
 </resources>

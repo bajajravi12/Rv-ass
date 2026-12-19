@@ -15,49 +15,57 @@ import java.util.zip.ZipInputStream
 import kotlin.math.sqrt
 
 /**
- * Silent, always-on offline wake-word engine powered by Vosk (AudioRecord 16kHz PCM).
- * Never triggers SpeechRecognizer chimes and sends zero idle microphone audio over the network.
+ * Silent, always-on offline wake-word AND offline command-recognition engine powered by Vosk
+ * (AudioRecord 16kHz PCM). Never triggers SpeechRecognizer chimes and sends zero idle audio
+ * over the network.
+ *
+ * Acoustic honesty note: vosk-model-small-en-in-0.4 is an Indian-English vocabulary model.
+ * The custom phrase "Only Rv" is matched via phonetic grammar variants ("only rv", "only r v",
+ * "only are we", "only our we", "only arvi"). For production-grade custom hotword accuracy,
+ * replace this with a dedicated custom KWS model (Sherpa-ONNX / openWakeWord) — see android/README.md.
  */
 class VoskWakeWordEngine private constructor(
     private val model: Model,
-    private val recognizer: Recognizer
+    private val wakeRecognizer: Recognizer
 ) : OfflineWakeWordEngine {
 
-    override val name: String = "Vosk Offline (en-IN)"
+    override val name: String = "Vosk Offline (en-IN · Only Rv)"
 
     @Volatile
     private var lastTriggerMs: Long = 0L
 
     @Volatile
+    private var suppressUntilMs: Long = 0L
+
+    @Volatile
+    var sensitivity: Float = 0.7f
+
+    @Volatile
     var onDebugHearing: ((rmsPercent: Int, heardText: String) -> Unit)? = null
 
     private var lastDebugEmitMs: Long = 0L
-    private val cooldownMs = 2200L
+    private val cooldownMs = 2400L
 
-    private val wakeMatches = setOf(
-        "hello are we",
-        "hey are we",
-        "hi are we",
-        "ok are we",
-        "okay are we",
-        "hello our we",
-        "hey our we",
-        "hello r v",
-        "hey r v",
-        "hi r v",
-        "ok r v",
-        "okay r v",
-        "hello r b",
-        "hey r b",
-        "hello rv",
-        "hey rv",
-        "hi rv",
-        "ok rv",
-        "okay rv",
-        "rv assistant",
-        "arvi",
-        "rv"
+    private val strictWakeMatches = setOf(
+        "only rv",
+        "only r v",
+        "only arvi"
     )
+
+    private val relaxedWakeMatches = setOf(
+        "only are we",
+        "only our we",
+        "only r b",
+        "only rbi"
+    )
+
+    fun suppressFor(durationMs: Long) {
+        val target = System.currentTimeMillis() + durationMs.coerceAtLeast(0L)
+        if (target > suppressUntilMs) {
+            suppressUntilMs = target
+        }
+        resetState()
+    }
 
     private fun computeRmsPercent(pcm16: ShortArray, count: Int): Int {
         if (count <= 0) return 0
@@ -74,13 +82,23 @@ class VoskWakeWordEngine private constructor(
         val now = System.currentTimeMillis()
         val rmsPct = computeRmsPercent(pcm16, readCount)
 
-        if (now - lastTriggerMs < cooldownMs) {
+        if (now < suppressUntilMs || now - lastTriggerMs < cooldownMs) {
+            return false
+        }
+
+        // Minimum ambient energy gate tuned by sensitivity (higher sensitivity = lower floor)
+        val minRmsFloor = ((1.0f - sensitivity.coerceIn(0.4f, 0.95f)) * 18f).toInt().coerceIn(1, 12)
+        if (rmsPct < minRmsFloor) {
+            if (now - lastDebugEmitMs >= 1200L) {
+                lastDebugEmitMs = now
+                onDebugHearing?.invoke(rmsPct, "")
+            }
             return false
         }
 
         val detectedText = try {
-            val isFinal = recognizer.acceptWaveForm(pcm16, readCount)
-            val json = if (isFinal) recognizer.result else recognizer.partialResult
+            val isFinal = wakeRecognizer.acceptWaveForm(pcm16, readCount)
+            val json = if (isFinal) wakeRecognizer.result else wakeRecognizer.partialResult
             val key = if (isFinal) "text" else "partial"
             JSONObject(json).optString(key).trim().lowercase()
         } catch (_: Exception) {
@@ -95,7 +113,13 @@ class VoskWakeWordEngine private constructor(
 
         if (cleanHeard.isEmpty()) return false
 
-        val matched = wakeMatches.any { phrase ->
+        val activePhrases = if (sensitivity >= 0.65f) {
+            strictWakeMatches + relaxedWakeMatches
+        } else {
+            strictWakeMatches
+        }
+
+        val matched = activePhrases.any { phrase ->
             cleanHeard == phrase ||
                 cleanHeard.startsWith("$phrase ") ||
                 cleanHeard.endsWith(" $phrase") ||
@@ -103,18 +127,26 @@ class VoskWakeWordEngine private constructor(
         }
         if (matched) {
             lastTriggerMs = now
-            runCatching { recognizer.reset() }
+            runCatching { wakeRecognizer.reset() }
             return true
         }
         return false
     }
 
+    /**
+     * Creates a separate open-vocabulary Recognizer sharing the already-loaded local Model
+     * for 100% offline command capture (zero network, zero Google cloud SpeechRecognizer).
+     */
+    fun createOfflineCommandRecognizer(): Recognizer? = runCatching {
+        Recognizer(model, SAMPLE_RATE)
+    }.getOrNull()
+
     fun resetState() {
-        runCatching { recognizer.reset() }
+        runCatching { wakeRecognizer.reset() }
     }
 
     override fun release() {
-        runCatching { recognizer.close() }
+        runCatching { wakeRecognizer.close() }
         runCatching { model.close() }
     }
 
@@ -125,53 +157,63 @@ class VoskWakeWordEngine private constructor(
             "https://alphacephei.com/vosk/models/vosk-model-small-en-in-0.4.zip"
         private const val SAMPLE_RATE = 16000.0f
 
-        // Phonetic dictionary phrases safe for Vosk en-IN vocabulary
+        // Strict phonetic grammar strictly for "Only Rv" inside Vosk en-IN vocabulary
         private val GRAMMAR_PHRASES = listOf(
-            "hello are we",
-            "hey are we",
-            "hi are we",
-            "ok are we",
-            "okay are we",
-            "hello our we",
-            "hey our we",
-            "hello r v",
-            "hey r v",
-            "hi r v",
-            "ok r v",
-            "okay r v",
-            "hello r b",
-            "hey r b",
-            "hello rv",
-            "hey rv",
-            "hi rv",
-            "ok rv",
-            "okay rv",
-            "rv assistant",
-            "arvi",
-            "rv",
+            "only rv",
+            "only r v",
+            "only are we",
+            "only our we",
+            "only r b",
+            "only rbi",
+            "only arvi",
             "[unk]"
         )
+
+        fun inspectModelStatus(context: Context): String {
+            val targetDir = File(context.filesDir, LOCAL_MODEL_DIR)
+            return when {
+                isModelValid(targetDir) -> "Ready (en-IN unpacked on device)"
+                hasBundledAssetModel(context) -> "Bundled in APK (unpacks on start)"
+                else -> "Not downloaded (~36 MB one-time)"
+            }
+        }
+
+        fun ensureModelReady(
+            context: Context,
+            forceRedownload: Boolean = false,
+            onProgress: (String) -> Unit
+        ): Result<File> {
+            return runCatching {
+                val targetDir = File(context.filesDir, LOCAL_MODEL_DIR)
+                if (forceRedownload && targetDir.exists()) {
+                    targetDir.deleteRecursively()
+                }
+                if (!isModelValid(targetDir)) {
+                    if (!forceRedownload && hasBundledAssetModel(context)) {
+                        onProgress("Unpacking offline model (en-IN)...")
+                        copyAssetFolderRecursively(context, ASSET_MODEL_DIR, targetDir)
+                    } else {
+                        onProgress("Downloading offline model (~36 MB, one time)...")
+                        downloadAndUnzipModel(context, targetDir)
+                    }
+                }
+                if (!isModelValid(targetDir)) {
+                    throw IllegalStateException("Offline model files are incomplete.")
+                }
+                onProgress("Ready (en-IN unpacked on device)")
+                targetDir
+            }
+        }
 
         fun loadOrCreate(
             context: Context,
             onProgress: (String) -> Unit
         ): Result<VoskWakeWordEngine> {
             return runCatching {
-                val targetDir = File(context.filesDir, LOCAL_MODEL_DIR)
-                if (!isModelValid(targetDir)) {
-                    if (hasBundledAssetModel(context)) {
-                        onProgress("Unpacking offline wake model...")
-                        copyAssetFolderRecursively(context, ASSET_MODEL_DIR, targetDir)
-                    } else {
-                        onProgress("Downloading offline wake model (~36 MB, one time)...")
-                        downloadAndUnzipModel(context, targetDir)
-                    }
-                }
-                if (!isModelValid(targetDir)) {
-                    throw IllegalStateException("Offline wake model files are incomplete.")
-                }
+                val targetDir = ensureModelReady(context, forceRedownload = false, onProgress = onProgress)
+                    .getOrThrow()
 
-                onProgress("Starting silent offline wake engine...")
+                onProgress("Starting offline wake engine (Only Rv)...")
                 val model = Model(targetDir.absolutePath)
                 val grammar = JSONArray(GRAMMAR_PHRASES).toString()
                 val recognizer = runCatching {

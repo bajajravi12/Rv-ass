@@ -93,27 +93,49 @@ class RvSecurityPolicyTest {
         val qsDenied = RvSecurityPolicy.validateToolCall("open_system_panel", mapOf("panel" to "quick_settings"), false, accessibilityAllowed = false)
         assertFalse(qsDenied.valid)
         assertEquals("accessibility", qsDenied.requiresPermission)
+
+        assertTrue(RvSecurityPolicy.validateToolCall("toggle_flashlight", mapOf("state" to "on"), false, false).valid)
+        assertFalse(RvSecurityPolicy.validateToolCall("toggle_flashlight", mapOf("state" to "strobe"), false, false).valid)
+        assertTrue(RvSecurityPolicy.validateToolCall("set_alarm", mapOf("hour" to 6, "minute" to 30), false, false).valid)
+        assertFalse(RvSecurityPolicy.validateToolCall("set_alarm", mapOf("hour" to 25, "minute" to 0), false, false).valid)
+        assertTrue(RvSecurityPolicy.validateToolCall("set_timer", mapOf("seconds" to 300), false, false).valid)
+        assertFalse(RvSecurityPolicy.validateToolCall("set_timer", mapOf("seconds" to 0), false, false).valid)
+        assertTrue(RvSecurityPolicy.validateToolCall("adjust_volume", mapOf("action" to "up"), false, false).valid)
+        assertTrue(RvSecurityPolicy.validateToolCall("get_battery_status", emptyMap(), false, false).valid)
+        assertTrue(RvSecurityPolicy.validateToolCall("get_datetime", emptyMap(), false, false).valid)
+        assertTrue(RvSecurityPolicy.validateToolCall("media_control", mapOf("action" to "pause"), false, false).valid)
+        assertTrue(RvSecurityPolicy.validateToolCall("open_settings", mapOf("page" to "wifi"), false, false).valid)
+        assertFalse(RvSecurityPolicy.validateToolCall("open_settings", mapOf("page" to "root"), false, false).valid)
+
+        val callDraft = RvSecurityPolicy.validateToolCall("prepare_call", mapOf("recipient" to "Mom"), false, false)
+        assertTrue(callDraft.valid)
+        assertTrue(callDraft.requiresConfirmation)
+        assertFalse(RvSecurityPolicy.validateToolCall("prepare_call", emptyMap(), false, false).valid)
     }
 
     @Test
-    fun matchesWakeWordInEnglishAndDevanagari() {
-        val en = RvSecurityPolicy.matchWakeWord("Hello RV YouTube kholo", "Hello RV", 0.7f)
-        assertTrue(en.matched)
-        assertEquals("youtube kholo", en.remainder)
+    fun matchesOnlyRvWakeWordStrictly() {
+        val exact = RvSecurityPolicy.matchWakeWord("Only Rv YouTube kholo", "Only Rv", 0.7f)
+        assertTrue(exact.matched)
+        assertEquals("youtube kholo", exact.remainder)
 
-        val hi = RvSecurityPolicy.matchWakeWord("हेलो आरवी क्रोम खोलो", "Hello RV", 0.7f)
+        val spaced = RvSecurityPolicy.matchWakeWord("only r v battery kitni hai", "Only Rv", 0.7f)
+        assertTrue(spaced.matched)
+        assertEquals("battery kitni hai", spaced.remainder)
+
+        val hi = RvSecurityPolicy.matchWakeWord("ओनली आरवी टॉर्च ऑन करो", "Only Rv", 0.7f)
         assertTrue(hi.matched)
-        assertEquals("क्रोम खोलो", hi.remainder)
+        assertEquals("टॉर्च ऑन करो", hi.remainder)
 
-        val shortRv = RvSecurityPolicy.matchWakeWord("RV YouTube kholo", "Hello RV", 0.7f)
-        assertTrue(shortRv.matched)
-        assertEquals("youtube kholo", shortRv.remainder)
+        val phonetic = RvSecurityPolicy.matchWakeWord("only are we", "Only Rv", 0.75f)
+        assertTrue(phonetic.matched)
 
-        val noFalse = RvSecurityPolicy.matchWakeWord("service is running fine", "Hello RV", 0.7f)
-        assertFalse(noFalse.matched)
-
-        val miss = RvSecurityPolicy.matchWakeWord("What time is it", "Hello RV", 0.5f)
-        assertFalse(miss.matched)
+        // Strictness checks: legacy phrases & bare words must NOT trigger
+        assertFalse(RvSecurityPolicy.matchWakeWord("Hello RV YouTube kholo", "Only Rv", 0.7f).matched)
+        assertFalse(RvSecurityPolicy.matchWakeWord("RV YouTube kholo", "Only Rv", 0.7f).matched)
+        assertFalse(RvSecurityPolicy.matchWakeWord("service is running fine", "Only Rv", 0.7f).matched)
+        assertFalse(RvSecurityPolicy.matchWakeWord("only you can do it", "Only Rv", 0.7f).matched)
+        assertFalse(RvSecurityPolicy.matchWakeWord("What time is it", "Only Rv", 0.5f).matched)
     }
 
     @Test
@@ -133,6 +155,16 @@ class RvSecurityPolicyTest {
         assertEquals("open_system_panel", com.rvassistant.android.automation.RvLocalCommandRouter.match("mobile data on")?.toolCall?.name)
         assertEquals("open_system_panel", com.rvassistant.android.automation.RvLocalCommandRouter.match("wifi off")?.toolCall?.name)
         assertEquals("scroll_screen", com.rvassistant.android.automation.RvLocalCommandRouter.match("go back")?.toolCall?.name)
+        assertEquals("toggle_flashlight", com.rvassistant.android.automation.RvLocalCommandRouter.match("flashlight on")?.toolCall?.name)
+        assertEquals("off", com.rvassistant.android.automation.RvLocalCommandRouter.match("torch band karo")?.toolCall?.args?.get("state"))
+        assertEquals("set_alarm", com.rvassistant.android.automation.RvLocalCommandRouter.match("subah 6:30 am ka alarm lagao")?.toolCall?.name)
+        assertEquals(300, com.rvassistant.android.automation.RvLocalCommandRouter.match("5 minute ka timer lagao")?.toolCall?.args?.get("seconds"))
+        assertEquals("up", com.rvassistant.android.automation.RvLocalCommandRouter.match("volume badhao")?.toolCall?.args?.get("action"))
+        assertEquals("get_battery_status", com.rvassistant.android.automation.RvLocalCommandRouter.match("battery kitni hai")?.toolCall?.name)
+        assertEquals("get_datetime", com.rvassistant.android.automation.RvLocalCommandRouter.match("abhi kitne baje hain")?.toolCall?.name)
+        assertEquals("pause", com.rvassistant.android.automation.RvLocalCommandRouter.match("gaana roko")?.toolCall?.args?.get("action"))
+        assertEquals("open_settings", com.rvassistant.android.automation.RvLocalCommandRouter.match("display settings kholo")?.toolCall?.args?.get("page"))
+        assertEquals("prepare_call", com.rvassistant.android.automation.RvLocalCommandRouter.match("Rahul ko call karo")?.toolCall?.name)
         assertNull(com.rvassistant.android.automation.RvLocalCommandRouter.match("explain black holes in simple Hindi"))
     }
 }

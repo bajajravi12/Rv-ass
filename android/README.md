@@ -1,28 +1,65 @@
-# RV Assistant — Native Android (Kotlin + Jetpack Compose)
+# RV Assistant (AARVI) — Native Android (Kotlin + Jetpack Compose)
 
-Real Android application executing voice recognition (`SpeechRecognizer`), spoken replies (`TextToSpeech`), app launches, Chrome/YouTube intents, foreground app detection, and consent-gated `AccessibilityService` automation against your RV Assistant backend proxy.
+Hybrid (Offline + Online) Android voice assistant preserving the original RV Assistant UI, theme, and architecture.
+
+- **Identity:** `AARVI`
+- **Wake Phrase:** `"Only Rv"`
+- **User Address:** `Boss`
+- **Languages:** Hindi, Hinglish, and English
+
+## Hybrid Architecture
+1. **Offline Local Router (`RvLocalCommandRouter` + `RvActionExecutor`):** Runs first with zero API key and zero internet:
+   - Open allowlisted installed apps
+   - Flashlight / Torch ON/OFF/Toggle (`CameraManager.setTorchMode`)
+   - Alarm & Timer (`AlarmClock` intents)
+   - Volume Up / Down / Mute / Unmute / Max / Panel (`AudioManager`)
+   - Battery percentage & charging status (`BatteryManager`)
+   - Local date & time
+   - Media play / pause / next / previous (`AudioManager.dispatchMediaKeyEvent`)
+   - Android Settings pages & Quick Settings / Wi-Fi / Mobile Data / Bluetooth panels
+   - Lock screen (AccessibilityService, Android 9+) & navigation/scroll
+   - Confirmation-gated call dialer (`ACTION_DIAL`) and WhatsApp draft (`wa.me`)
+2. **Online Intelligence (`DirectGeminiClient` / `GeminiBackendClient`):** Used only when **Hybrid** mode is selected and internet is available (`ConnectivityManager` validated). Supports 3 encrypted API key slots (Android Keystore AES-256-GCM) with automatic 404/429/503 model & key failover.
+3. **Offline Fallback:** If internet is unavailable or **Offline Only** mode is enabled, AARVI replies honestly: `"Boss, abhi internet nahi hai. Main offline mode mein hoon."`
 
 ## Zero API Keys in APK
-No `GEMINI_API_KEY` is stored or compiled into this Android app. Configure your HTTPS server (or local Termux proxy on `http://127.0.0.1:3000`) inside **Settings → Backend Base URL**.
+No `GEMINI_API_KEY` is stored or compiled into this Android app or GitHub repo. Users add their own key locally inside **Settings** (encrypted via Android Keystore) or point to a backend proxy (`https://...` or local Termux proxy on `http://127.0.0.1:3000`).
 
 ## Build Debug APK (GitHub Actions — Recommended)
-Push this repository to GitHub and trigger **Actions → Build RV Assistant Android APK**. The workflow (`.github/workflows/android-apk.yml`) installs JDK 17, Android SDK 35, Gradle 8.9, runs `testDebugUnitTest`, builds `app-debug.apk`, and publishes it as a downloadable artifact.
+Push this repository to GitHub and open **Actions → Build RV Assistant Android APK** (`.github/workflows/android-apk.yml`). It installs JDK 17, Android SDK 35, Gradle 8.9, caches the Vosk `en-IN` model, runs `testDebugUnitTest assembleDebug`, and uploads:
+- **Artifact name:** `rv-assistant-debug-apk`
+- **Output path:** `android/app/build/outputs/apk/debug/app-debug.apk`
 
-## Build Locally (Android Studio or Linux/CI)
-```bash
-cd android
-gradle testDebugUnitTest assembleDebug
-```
-Output APK: `android/app/build/outputs/apk/debug/app-debug.apk`.
+## APK Size Breakdown
+- Without offline model/native libs: ~17 MB
+- Current bundled build (`arm64-v8a` + `armeabi-v7a` + `vosk-model-small-en-in-0.4`): ~75 MB
 
-## Required Manual Device Permissions
-1. **Microphone** — Voice commands & foreground service standby.
-2. **Accessibility Service (Android 13+ sideloaded APK)** — Open *App Info → 3 dots → Allow restricted settings*, then enable *Settings → Accessibility → RV Assistant Controls*.
-3. **Notifications** — Required for foreground microphone service notification with Stop action.
-4. **Battery Optimization** — Set to *Unrestricted* (OEMs like Xiaomi, Vivo, Samsung, and Realme may still restrict background services).
+## Offline Wake Word (`"Only Rv"`) — Acoustic Honesty & Custom Model Setup
+Currently, `VoskWakeWordEngine.kt` uses **`vosk-model-small-en-in-0.4`** over silent 16kHz `AudioRecord` PCM (zero idle chime, zero cloud streaming) with:
+- Constrained phonetic grammar strictly for `"Only Rv"` (`"only rv"`, `"only r v"`, `"only are we"`, `"only our we"`, `"only r b"`, `"only arvi"`, `"[unk]"`).
+- **Separate open-vocabulary offline command recognizer** sharing the already-loaded `Model` so commands work without internet.
+- TTS self-trigger suppression + 600ms tail guard.
 
-## Offline Wake Word ("Hello RV")
-`RvWakeWordService.kt` provides the Android Foreground Microphone Service and `OfflineWakeWordEngine` interface without streaming idle audio to Gemini. **No wake-word model binary is bundled yet.** Attach a Sherpa-ONNX KWS or openWakeWord TFLite model to `RvWakeWordService.registeredEngine` before shipping hands-free wake detection.
+**Important limitation:** `vosk-model-small-en-in-0.4` is a general Indian-English model, not a dedicated acoustic model trained specifically on the phrase `"Only Rv"`. Real-device accuracy has **not** been acoustically certified in CI. For dedicated custom hotword accuracy:
+
+### Option A — Custom Sherpa-ONNX KWS Model (Recommended)
+1. Install `sherpa-onnx` keyword spotter assets (encoder/decoder/joiner `.onnx` + `tokens.txt`).
+2. Add your target keyword in `keywords.txt` using the model's tokenizer phones (e.g., `O N L Y  A R  V E E @Only Rv`).
+3. Place the model files under `android/app/src/main/assets/sherpa-kws-only-rv/`.
+4. Implement `OfflineWakeWordEngine` and assign it to `RvWakeWordService.registeredEngine`.
+
+### Option B — Custom openWakeWord TFLite Model
+1. Train a binary classifier for `"Only Rv"` using `openWakeWord` synthetic TTS + negative audio (~30–60 minutes on Colab).
+2. Export `only_rv.tflite` into `android/app/src/main/assets/`.
+3. Implement `OfflineWakeWordEngine` consuming 16kHz PCM frames and set `RvWakeWordService.registeredEngine`.
+
+## Required Permissions & Known Android Limits
+1. **Microphone** — Voice commands and silent foreground wake-word standby.
+2. **Accessibility Service (Android 13+ sideloaded APKs)** — Open *App Info → 3 dots → Allow restricted settings*, then enable *Accessibility → RV Assistant (AARVI) Controls*.
+3. **Notifications** — Required by Android for foreground microphone services with a Stop button.
+4. **Display over other apps (`SYSTEM_ALERT_WINDOW`)** — Enables the top floating popup card on wake.
+5. **Battery Optimization** — Set to *Unrestricted* (OEMs like Xiaomi, Vivo, Samsung, and Realme may still terminate background services). Force-stop and device reboot also stop listening until reopened.
+6. **Google Play Protect Enhanced Fraud Protection:** On some devices in India, sideloaded debug APKs declaring both `BIND_ACCESSIBILITY_SERVICE` and `SYSTEM_ALERT_WINDOW` may be blocked during install without an "Install anyway" button. Use `adb install` or pause Play Protect temporarily only for your own verified build, then re-enable it.
 
 ## Attribution
 Security masking flags (`0x81, 0x91, 0xe1, 0x12`), `allowBackup="false"`, and `VoiceBars` spring physics are adapted from `fundotinc/joyride` under the MIT License (`LICENSE`).

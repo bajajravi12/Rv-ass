@@ -41,27 +41,33 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.rvassistant.android.model.AarviPersona
 import com.rvassistant.android.model.AssistantSettings
 import com.rvassistant.android.model.BackendTestResult
 import com.rvassistant.android.model.ConnectionMode
+import com.rvassistant.android.model.DeviceStatus
 import com.rvassistant.android.model.GeminiModel
+import com.rvassistant.android.model.OperatingMode
 import com.rvassistant.android.model.VoiceLanguage
 import com.rvassistant.android.ui.theme.RvColors
 
 @Composable
 fun SettingsScreen(
     settings: AssistantSettings,
+    status: DeviceStatus,
     apiKeySaved: Boolean,
     keySlotsSaved: List<Boolean>,
     backendTest: BackendTestResult?,
     testingBackend: Boolean,
     discoveredModels: List<String>,
     discoveringModels: Boolean,
+    downloadingModel: Boolean,
     onUpdate: ((AssistantSettings) -> AssistantSettings) -> Unit,
     onSaveApiKeyAt: (Int, String) -> Boolean,
     onClearApiKeyAt: (Int) -> Unit,
     onDiscoverModels: () -> Unit,
     onTestBackend: () -> Unit,
+    onDownloadModel: () -> Unit,
     onClearHistory: () -> Unit
 ) {
     var keyDraft1 by remember { mutableStateOf("") }
@@ -80,12 +86,81 @@ fun SettingsScreen(
     ) {
         item {
             Column {
-                Text("Settings, Privacy & AI Key", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = RvColors.TextPrimary)
+                Text("Settings, Hybrid Mode & AI Key", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = RvColors.TextPrimary)
                 Text(
-                    "No API key is bundled in the APK or GitHub. Each user enters their own Gemini key (encrypted locally on-device) or connects a backend proxy.",
+                    "No API key is bundled in the APK or GitHub. Each user enters their own Gemini key (encrypted locally on-device) or uses Offline Mode for local phone controls.",
                     fontSize = 13.sp,
                     color = RvColors.TextSecondary
                 )
+            }
+        }
+
+        // AARVI Hybrid / Offline Mode & Status Card
+        item {
+            Card(
+                shape = RoundedCornerShape(14.dp),
+                colors = CardDefaults.cardColors(containerColor = RvColors.Surface),
+                border = BorderStroke(1.dp, RvColors.BorderHairline)
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("AARVI Operating Mode & Status", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = RvColors.TextPrimary)
+
+                    OperatingMode.entries.forEach { opMode ->
+                        val selected = settings.operatingMode == opMode
+                        OutlinedButton(
+                            onClick = { onUpdate { it.copy(operatingMode = opMode) } },
+                            shape = RoundedCornerShape(8.dp),
+                            border = BorderStroke(1.dp, if (selected) RvColors.AccentPrimary else RvColors.BorderHairline),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = if (selected) RvColors.AccentSoft else RvColors.Surface
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(opMode.label, fontSize = 12.sp, color = if (selected) RvColors.AccentPrimary else RvColors.TextPrimary)
+                        }
+                    }
+
+                    HorizontalDivider(color = RvColors.BorderHairline)
+
+                    Text(
+                        "Background listening: ${if (status.wakeServiceRunning) "Active (${status.assistantState.label})" else "Stopped"}",
+                        fontSize = 12.sp,
+                        color = RvColors.TextPrimary
+                    )
+                    Text(
+                        "Network: ${if (status.isOnline) "Online" else "Offline (local commands active)"} · Gemini: ${
+                            when {
+                                backendTest?.ok == true -> "Connected (${backendTest.model})"
+                                apiKeySaved -> "Key saved (${settings.effectiveModelId()})"
+                                else -> "No key saved"
+                            }
+                        }",
+                        fontSize = 12.sp,
+                        color = RvColors.TextSecondary
+                    )
+                    Text(
+                        "Offline Vosk model: ${status.modelStatus}",
+                        fontSize = 12.sp,
+                        color = RvColors.TextSecondary
+                    )
+                    OutlinedButton(
+                        onClick = onDownloadModel,
+                        enabled = !downloadingModel,
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        if (downloadingModel) {
+                            CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = RvColors.AccentPrimary)
+                            Spacer(Modifier.width(6.dp))
+                        }
+                        Text(if (downloadingModel) "Preparing Offline Model..." else "Download / Verify Offline Model", fontSize = 12.sp)
+                    }
+                    Text(
+                        "Acoustic note: Vosk en-IN approximates \"Only Rv\" via phonetic grammar. See android/README.md to replace with a custom Sherpa-ONNX / openWakeWord model.",
+                        fontSize = 11.sp,
+                        color = RvColors.TextMuted
+                    )
+                }
             }
         }
 
@@ -400,15 +475,26 @@ fun SettingsScreen(
                         colors = SliderDefaults.colors(thumbColor = RvColors.AccentPrimary, activeTrackColor = RvColors.AccentPrimary)
                     )
 
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("Wake Word Sensitivity", fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                        Text("${(settings.wakeWordSensitivity * 100).toInt()}%", fontSize = 12.sp, color = RvColors.TextSecondary)
+                    }
+                    Slider(
+                        value = settings.wakeWordSensitivity,
+                        onValueChange = { s -> onUpdate { it.copy(wakeWordSensitivity = s) } },
+                        valueRange = 0.4f..0.95f,
+                        colors = SliderDefaults.colors(thumbColor = RvColors.AccentPrimary, activeTrackColor = RvColors.AccentPrimary)
+                    )
+
                     OutlinedTextField(
                         value = wakeDraft,
                         onValueChange = { wakeDraft = it },
-                        label = { Text("Wake Phrase (Default: Hello RV)") },
+                        label = { Text("Wake Phrase (Default: Only Rv)") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
                     OutlinedButton(
-                        onClick = { onUpdate { it.copy(wakeWordPhrase = wakeDraft.trim().ifBlank { "Hello RV" }) } },
+                        onClick = { onUpdate { it.copy(wakeWordPhrase = wakeDraft.trim().ifBlank { AarviPersona.DEFAULT_WAKE_PHRASE }) } },
                         shape = RoundedCornerShape(8.dp)
                     ) {
                         Text("Save Wake Phrase", fontSize = 12.sp)

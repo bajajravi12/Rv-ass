@@ -105,7 +105,7 @@ fun PermissionsGuideScreen(
         item {
             PermissionCard(
                 title = "Floating Popup (Display over other apps)",
-                detail = "Shows the Hey-Google-style RV Assistant popup card at the top of any screen when you say \"Hello RV\" or \"RV\" in the background.",
+                detail = "Shows the Hey-Google-style AARVI popup card at the top of any screen when you say \"Only Rv\" in the background.",
                 granted = status.overlayGranted,
                 buttonLabel = if (status.overlayGranted) "Granted" else "Allow Popup",
                 onClick = {
@@ -148,7 +148,7 @@ fun PermissionsGuideScreen(
                     )
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        "Current state: ${status.wakeEngineStatus}. Watch for 'Mic OK (XX%)' above to confirm AudioRecord hears your voice. Tip: swipe down Quick Settings -> Edit -> add 'RV Assistant' tile for an instant 1-tap floating popup on any screen with zero battery drain.",
+                        "Current state: ${status.wakeEngineStatus}. Model: ${status.modelStatus}. Watch for 'Mic OK (XX%)' above to confirm AudioRecord hears your voice. Note: Android OEM battery savers, force-stop, or device reboot can stop background listening until reopened.",
                         fontSize = 12.sp,
                         color = RvColors.TextPrimary
                     )

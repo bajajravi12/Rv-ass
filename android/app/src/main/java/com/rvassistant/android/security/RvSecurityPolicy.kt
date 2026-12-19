@@ -44,7 +44,16 @@ object RvSecurityPolicy {
         "lock_screen",
         "open_system_panel",
         "summarize_page",
-        "prepare_message"
+        "prepare_message",
+        "prepare_call",
+        "toggle_flashlight",
+        "set_alarm",
+        "set_timer",
+        "adjust_volume",
+        "get_battery_status",
+        "get_datetime",
+        "media_control",
+        "open_settings"
     )
 
     val VALID_SYSTEM_PANELS: Set<String> = setOf(
@@ -55,6 +64,18 @@ object RvSecurityPolicy {
         "volume",
         "quick_settings",
         "notifications"
+    )
+
+    val VALID_SETTINGS_PAGES: Set<String> = setOf(
+        "main",
+        "wifi",
+        "bluetooth",
+        "display",
+        "sound",
+        "battery",
+        "apps",
+        "accessibility",
+        "date"
     )
 
     val APP_REGISTRY: List<AppEntry> = listOf(
@@ -346,13 +367,93 @@ object RvSecurityPolicy {
                 }
             }
 
+            "prepare_call" -> {
+                val recipient = args["recipient"]?.toString()?.trim().orEmpty()
+                val phone = args["phone"]?.toString()?.trim().orEmpty()
+                val digitsOnly = phone.filter { it.isDigit() || it == '+' }
+                if (recipient.isEmpty() && digitsOnly.isEmpty()) {
+                    ValidationOutcome(
+                        valid = false,
+                        action = name,
+                        reason = "Call requires a recipient name or phone number."
+                    )
+                } else {
+                    ValidationOutcome(valid = true, action = name, requiresConfirmation = true)
+                }
+            }
+
+            "toggle_flashlight" -> {
+                val state = args["state"]?.toString()?.lowercase()?.trim().orEmpty().ifBlank { "toggle" }
+                if (state !in setOf("on", "off", "toggle")) {
+                    ValidationOutcome(valid = false, action = name, reason = "Flashlight state must be on, off, or toggle.")
+                } else {
+                    ValidationOutcome(valid = true, action = name)
+                }
+            }
+
+            "set_alarm" -> {
+                val hour = (args["hour"] as? Number)?.toInt() ?: args["hour"]?.toString()?.toIntOrNull() ?: -1
+                val minute = (args["minute"] as? Number)?.toInt() ?: args["minute"]?.toString()?.toIntOrNull() ?: 0
+                if (hour !in 0..23 || minute !in 0..59) {
+                    ValidationOutcome(valid = false, action = name, reason = "Alarm requires valid hour (0-23) and minute (0-59).")
+                } else {
+                    ValidationOutcome(valid = true, action = name)
+                }
+            }
+
+            "set_timer" -> {
+                val seconds = (args["seconds"] as? Number)?.toInt() ?: args["seconds"]?.toString()?.toIntOrNull() ?: 0
+                if (seconds !in 1..86400) {
+                    ValidationOutcome(valid = false, action = name, reason = "Timer duration must be between 1 second and 24 hours.")
+                } else {
+                    ValidationOutcome(valid = true, action = name)
+                }
+            }
+
+            "adjust_volume" -> {
+                val action = args["action"]?.toString()?.lowercase()?.trim().orEmpty().ifBlank { "panel" }
+                if (action !in setOf("up", "down", "mute", "unmute", "max", "panel")) {
+                    ValidationOutcome(valid = false, action = name, reason = "Volume action must be up, down, mute, unmute, max, or panel.")
+                } else {
+                    ValidationOutcome(valid = true, action = name)
+                }
+            }
+
+            "get_battery_status", "get_datetime" -> ValidationOutcome(valid = true, action = name)
+
+            "media_control" -> {
+                val action = args["action"]?.toString()?.lowercase()?.trim().orEmpty().ifBlank { "play_pause" }
+                if (action !in setOf("play_pause", "play", "pause", "next", "previous")) {
+                    ValidationOutcome(valid = false, action = name, reason = "Media action must be play_pause, play, pause, next, or previous.")
+                } else {
+                    ValidationOutcome(valid = true, action = name)
+                }
+            }
+
+            "open_settings" -> {
+                val page = args["page"]?.toString()?.lowercase()?.trim().orEmpty().ifBlank { "main" }
+                if (page !in VALID_SETTINGS_PAGES) {
+                    ValidationOutcome(valid = false, action = name, reason = "Unsupported settings page \"$page\".")
+                } else {
+                    ValidationOutcome(valid = true, action = name)
+                }
+            }
+
             else -> ValidationOutcome(valid = false, reason = "Action blocked.")
         }
     }
 
-    fun matchWakeWord(transcript: String, wakePhrase: String = "Hello RV", sensitivity: Float = 0.7f): WakeWordMatch {
-        val normText = transcript.trim().lowercase().replace(Regex("[.,!?।]+"), " ").replace(Regex("\\s+"), " ")
-        val normPhrase = wakePhrase.trim().lowercase().replace(Regex("[.,!?।]+"), " ").replace(Regex("\\s+"), " ")
+    /**
+     * Strict wake-phrase matcher for AARVI's exact wake phrase "Only Rv" (and Hindi/phonetic variants).
+     * Does NOT trigger on legacy "Hello RV" or bare "rv" words to prevent false activations.
+     */
+    fun matchWakeWord(transcript: String, wakePhrase: String = "Only Rv", sensitivity: Float = 0.7f): WakeWordMatch {
+        val normText = transcript.trim().lowercase()
+            .replace(Regex("[.,!?।]+"), " ")
+            .replace(Regex("\\s+"), " ")
+        val normPhrase = wakePhrase.trim().lowercase()
+            .replace(Regex("[.,!?।]+"), " ")
+            .replace(Regex("\\s+"), " ")
         if (normText.isEmpty() || normPhrase.isEmpty()) {
             return WakeWordMatch(false, "", 0f)
         }
@@ -360,38 +461,31 @@ object RvSecurityPolicy {
         val variants = linkedSetOf(
             normPhrase,
             normPhrase.replace(Regex("\\brv\\b"), "r v"),
+            normPhrase.replace(Regex("\\brv\\b"), "are we"),
+            normPhrase.replace(Regex("\\brv\\b"), "our we"),
             normPhrase.replace(Regex("\\brv\\b"), "arvi"),
-            "hello rv",
-            "hey rv",
-            "hi rv",
-            "ok rv",
-            "okay rv",
-            "hello r v",
-            "rv assistant",
-            "हेलो आरवी",
-            "हे आरवी",
-            "हेलो आर वी",
-            "आरवी"
+            "only rv",
+            "only r v",
+            "only arvi",
+            "ओनली आरवी",
+            "ओनली आर वी"
         )
-        if (sensitivity >= 0.75f) {
-            variants.add("hello are we")
-            variants.add("hello rbi")
+        if (sensitivity >= 0.72f) {
+            variants.add("only are we")
+            variants.add("only our we")
+            variants.add("only r b")
+            variants.add("only rbi")
         }
 
         for (variant in variants) {
-            val idx = normText.indexOf(variant)
-            if (idx >= 0) {
-                val remainder = normText.substring(idx + variant.length).trim()
+            val escaped = Regex.escape(variant)
+            val re = Regex("(?:^|\\s)$escaped(?:\\s+(.*))?$")
+            val m = re.find(normText)
+            if (m != null) {
+                val remainder = m.groupValues.getOrNull(1).orEmpty().trim()
                 val conf = if (variant == normPhrase) 1.0f else 0.85f
                 return WakeWordMatch(true, remainder, conf)
             }
-        }
-
-        // Standalone short wake trigger ("RV YouTube kholo" or "RV") without false-matching words like "service"
-        val shortMatch = Regex("^(?:rv|r v|arvi)(?:\\s+(.*))?$").find(normText)
-        if (shortMatch != null) {
-            val remainder = shortMatch.groupValues.getOrNull(1).orEmpty().trim()
-            return WakeWordMatch(true, remainder, 0.8f)
         }
         return WakeWordMatch(false, "", 0f)
     }

@@ -83,6 +83,7 @@ class MainActivity : ComponentActivity() {
                 val keySlotsSaved by viewModel.keySlotsSaved.collectAsState()
                 val discoveredModels by viewModel.discoveredModels.collectAsState()
                 val discoveringModels by viewModel.discoveringModels.collectAsState()
+                val downloadingModel by viewModel.downloadingModel.collectAsState()
 
                 val micLauncher = rememberLauncherForActivityResult(
                     ActivityResultContracts.RequestPermission()
@@ -202,17 +203,20 @@ class MainActivity : ComponentActivity() {
 
                         MainTab.SETTINGS -> SettingsScreen(
                             settings = settings,
+                            status = status,
                             apiKeySaved = apiKeySaved,
                             keySlotsSaved = keySlotsSaved,
                             backendTest = backendTest,
                             testingBackend = testingBackend,
                             discoveredModels = discoveredModels,
                             discoveringModels = discoveringModels,
+                            downloadingModel = downloadingModel,
                             onUpdate = { transform -> viewModel.updateSettings(transform) },
                             onSaveApiKeyAt = { slot, rawKey -> viewModel.saveApiKeyAt(slot, rawKey) },
                             onClearApiKeyAt = { slot -> viewModel.clearApiKeyAt(slot) },
                             onDiscoverModels = { viewModel.discoverAvailableModels() },
                             onTestBackend = { viewModel.testBackendConnection() },
+                            onDownloadModel = { viewModel.downloadOfflineModel() },
                             onClearHistory = { viewModel.clearHistory() }
                         )
                     }

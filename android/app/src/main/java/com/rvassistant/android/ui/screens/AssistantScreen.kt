@@ -70,15 +70,17 @@ import com.rvassistant.android.model.AssistantSettings
 import com.rvassistant.android.model.ConversationEntry
 import com.rvassistant.android.model.DeviceStatus
 import com.rvassistant.android.model.PendingMessageConfirmation
+import com.rvassistant.android.model.AssistantState
+import com.rvassistant.android.model.OperatingMode
 import com.rvassistant.android.ui.components.VoiceBarsVisualizer
 import com.rvassistant.android.ui.theme.RvColors
 
 private val QUICK_PROMPTS = listOf(
-    "YouTube kholo" to "Hello RV, YouTube kholo",
-    "Open Telegram" to "open telegram",
-    "Chrome search" to "Chrome mein latest government jobs search karo",
-    "Draft WhatsApp" to "WhatsApp par Ravi ko message draft karo: Meeting 5 baje hai",
-    "Screen par kya hai?" to "Screen par kya likha hai?",
+    "Torch ON" to "flashlight on",
+    "Battery?" to "battery kitni hai",
+    "Time?" to "abhi kitne baje hain",
+    "YouTube kholo" to "YouTube kholo",
+    "Volume up" to "volume up",
     "Back jao" to "Back jao"
 )
 
@@ -152,13 +154,13 @@ fun AssistantScreen(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    "Hello, RV Assistant",
+                                    "AARVI · RV Assistant",
                                     fontSize = 20.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = RvColors.TextPrimary
                                 )
                                 Text(
-                                    "Native Android control · Hindi, English & Hinglish",
+                                    "Wake: \"${settings.wakeWordPhrase}\" · ${if (settings.operatingMode == OperatingMode.OFFLINE_ONLY) "Offline Only" else if (status.isOnline) "Hybrid Online" else "Hybrid Offline"}",
                                     fontSize = 12.sp,
                                     color = RvColors.TextSecondary
                                 )
@@ -227,8 +229,14 @@ fun AssistantScreen(
                             )
 
                             Spacer(Modifier.height(6.dp))
+                            val effectiveStateLabel = when {
+                                isListening -> AssistantState.LISTENING.label
+                                isThinking -> AssistantState.PROCESSING.label
+                                isSpeaking -> AssistantState.SPEAKING.label
+                                else -> status.assistantState.label
+                            }
                             Text(
-                                "Model: ${settings.model.id} · ${settings.language.code} · ${"%.2f".format(settings.speechRate)}x",
+                                "$effectiveStateLabel · ${settings.effectiveModelId()} · ${settings.language.code} · ${"%.2f".format(settings.speechRate)}x",
                                 fontSize = 11.sp,
                                 color = RvColors.TextMuted
                             )
@@ -507,16 +515,23 @@ fun AssistantScreen(
     }
 
     if (pendingConfirmation != null) {
+        val isCall = pendingConfirmation.kind == "call"
         AlertDialog(
             onDismissRequest = onCancelMessage,
-            title = { Text("Confirm WhatsApp Draft", fontWeight = FontWeight.Bold, color = RvColors.TextPrimary) },
+            title = {
+                Text(
+                    if (isCall) "Confirm Call Dialer" else "Confirm WhatsApp Draft",
+                    fontWeight = FontWeight.Bold,
+                    color = RvColors.TextPrimary
+                )
+            },
             text = { Text(pendingConfirmation.prompt, fontSize = 14.sp, color = RvColors.TextSecondary) },
             confirmButton = {
                 Button(
                     onClick = onApproveMessage,
                     colors = ButtonDefaults.buttonColors(containerColor = RvColors.AccentPrimary)
                 ) {
-                    Text("Open Draft")
+                    Text(if (isCall) "Open Dialer" else "Open Draft")
                 }
             },
             dismissButton = {

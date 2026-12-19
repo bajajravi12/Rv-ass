@@ -231,11 +231,76 @@ class DirectGeminiClient {
             .put(
                 tool(
                     "prepare_message",
-                    "Prepare a WhatsApp message draft. Always asks user confirmation before opening WhatsApp.",
+                    "Prepare a WhatsApp message draft. Always asks Boss confirmation before opening WhatsApp.",
                     JSONObject()
                         .put("recipient", JSONObject().put("type", "STRING"))
                         .put("message", JSONObject().put("type", "STRING")),
                     listOf("recipient", "message")
+                )
+            )
+            .put(
+                tool(
+                    "prepare_call",
+                    "Prepare a Phone dialer call draft. Always asks Boss confirmation before opening the dialer.",
+                    JSONObject()
+                        .put("recipient", JSONObject().put("type", "STRING"))
+                        .put("phone", JSONObject().put("type", "STRING")),
+                    listOf("recipient")
+                )
+            )
+            .put(
+                tool(
+                    "toggle_flashlight",
+                    "Turn the phone flashlight/torch on, off, or toggle it.",
+                    JSONObject().put("state", JSONObject().put("type", "STRING").put("enum", JSONArray(listOf("on", "off", "toggle")))),
+                    listOf("state")
+                )
+            )
+            .put(
+                tool(
+                    "set_alarm",
+                    "Open Android Clock to set an alarm.",
+                    JSONObject()
+                        .put("hour", JSONObject().put("type", "INTEGER"))
+                        .put("minute", JSONObject().put("type", "INTEGER"))
+                        .put("label", JSONObject().put("type", "STRING")),
+                    listOf("hour", "minute")
+                )
+            )
+            .put(
+                tool(
+                    "set_timer",
+                    "Open Android Clock to start a countdown timer.",
+                    JSONObject()
+                        .put("seconds", JSONObject().put("type", "INTEGER"))
+                        .put("label", JSONObject().put("type", "STRING")),
+                    listOf("seconds")
+                )
+            )
+            .put(
+                tool(
+                    "adjust_volume",
+                    "Adjust media volume up, down, mute, unmute, max, or open the volume panel.",
+                    JSONObject().put("action", JSONObject().put("type", "STRING").put("enum", JSONArray(listOf("up", "down", "mute", "unmute", "max", "panel")))),
+                    listOf("action")
+                )
+            )
+            .put(tool("get_battery_status", "Read the current battery percentage and charging state."))
+            .put(tool("get_datetime", "Get the current local date and time."))
+            .put(
+                tool(
+                    "media_control",
+                    "Control media playback: play_pause, play, pause, next, or previous.",
+                    JSONObject().put("action", JSONObject().put("type", "STRING").put("enum", JSONArray(listOf("play_pause", "play", "pause", "next", "previous")))),
+                    listOf("action")
+                )
+            )
+            .put(
+                tool(
+                    "open_settings",
+                    "Open a specific Android Settings screen.",
+                    JSONObject().put("page", JSONObject().put("type", "STRING").put("enum", JSONArray(listOf("main", "wifi", "bluetooth", "display", "sound", "battery", "apps", "accessibility", "date")))),
+                    listOf("page")
                 )
             )
     }
@@ -244,15 +309,16 @@ class DirectGeminiClient {
         val langGuide = when (languageCode) {
             "hi-IN" -> "Respond naturally in concise Hindi (Devanagari script)."
             "en-US", "en-IN" -> "Respond naturally in concise English."
-            else -> "Respond naturally in friendly Hinglish (Hindi written in Roman script mixed with English), matching the user's style."
+            else -> "Respond naturally in friendly Hinglish (Hindi in Roman script mixed with clear English), matching the user's style."
         }
         return listOf(
-            "You are RV Assistant, a real native Android voice assistant powered by Google Gemini.",
+            "You are AARVI (RV Assistant), a friendly, intelligent, concise native Android voice assistant.",
+            "Always address the user as Boss (e.g., \"Okay Boss!\", \"Ho gaya Boss!\", \"Haan Boss!\").",
             langGuide,
-            "Keep spoken replies short (1-3 sentences).",
-            "Call the matching tool immediately when asked to open apps, search Google/YouTube, read screen, tap buttons, type text, scroll, go back/home, check foreground app, lock screen, open mobile data/Wi-Fi/quick settings panels, or prepare a WhatsApp draft.",
+            "Keep spoken replies short (1-3 sentences) unless Boss asks for detail.",
+            "Call the matching tool immediately when asked to open apps, toggle flashlight, set alarm/timer, adjust volume, check battery or date/time, control media, open Android settings, search Google/YouTube, read screen, tap buttons, type text, scroll, go back/home, check foreground app, lock screen, open mobile data/Wi-Fi/quick settings panels, or prepare a WhatsApp draft or call.",
             "Be honest: Android blocks third-party apps from unlocking PIN/fingerprint lockscreens or silently toggling mobile data/Wi-Fi without opening the system panel.",
-            "Never claim to read passwords/OTPs, bypass security, or send messages without user confirmation.",
+            "Never claim to read passwords/OTPs, bypass security, or send messages/place calls without Boss confirmation.",
             "Current Android screen context: $screenContext"
         ).joinToString("\n")
     }

@@ -22,15 +22,20 @@ import com.rvassistant.android.data.SecureKeyStore
 import com.rvassistant.android.data.SettingsRepository
 import com.rvassistant.android.model.ActionRecord
 import com.rvassistant.android.model.ActionStatus
+import com.rvassistant.android.model.AarviPersona
 import com.rvassistant.android.model.AssistantSettings
+import com.rvassistant.android.model.AssistantState
 import com.rvassistant.android.model.BackendTestResult
 import com.rvassistant.android.model.ConnectionMode
 import com.rvassistant.android.model.ConversationEntry
 import com.rvassistant.android.model.DeviceStatus
 import com.rvassistant.android.model.GroundedSource
+import com.rvassistant.android.model.OperatingMode
 import com.rvassistant.android.model.PendingMessageConfirmation
 import com.rvassistant.android.voice.RvVoiceController
 import com.rvassistant.android.voice.RvWakeWordService
+import com.rvassistant.android.voice.VoskWakeWordEngine
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -38,6 +43,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -69,7 +75,7 @@ class RvViewModel(application: Application) : AndroidViewModel(application) {
             ConversationEntry(
                 id = "welcome-1",
                 role = "assistant",
-                text = "Haan, batao kya karna hai? Tap the microphone or type a command in Hindi, English, or Hinglish.",
+                text = "Haan Boss! Main AARVI hoon. \"Only Rv\" bolo ya mic tap karke Hindi, Hinglish ya English mein command do.",
                 timestamp = nowLabel()
             )
         )
@@ -109,6 +115,9 @@ class RvViewModel(application: Application) : AndroidViewModel(application) {
     private val _discoveringModels = MutableStateFlow(false)
     val discoveringModels: StateFlow<Boolean> = _discoveringModels
 
+    private val _downloadingModel = MutableStateFlow(false)
+    val downloadingModel: StateFlow<Boolean> = _downloadingModel
+
     private val _permRefreshTick = MutableStateFlow(0)
 
     val deviceStatus: StateFlow<DeviceStatus> = combine(
@@ -116,8 +125,12 @@ class RvViewModel(application: Application) : AndroidViewModel(application) {
         RvAccessibilityService.foregroundPackage,
         RvWakeWordService.isRunning,
         RvWakeWordService.engineStatus,
-        _permRefreshTick
-    ) { axConnected, fgPkg, wakeRunning, wakeStatus, _ ->
+        combine(
+            RvWakeWordService.modelStatus,
+            RvWakeWordService.assistantState,
+            _permRefreshTick
+        ) { mStatus, aState, tick -> Triple(mStatus, aState, tick) }
+    ) { axConnected, fgPkg, wakeRunning, wakeStatus, extra ->
         val micGranted = ContextCompat.checkSelfPermission(
             appContext,
             Manifest.permission.RECORD_AUDIO
@@ -149,7 +162,10 @@ class RvViewModel(application: Application) : AndroidViewModel(application) {
             foregroundAppLabel = fgLabel,
             batteryUnrestricted = batteryOk,
             wakeServiceRunning = wakeRunning,
-            wakeEngineStatus = wakeStatus
+            wakeEngineStatus = wakeStatus,
+            modelStatus = extra.first.ifBlank { VoskWakeWordEngine.inspectModelStatus(appContext) },
+            assistantState = extra.second,
+            isOnline = RvActionExecutor.isOnline(appContext)
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), DeviceStatus())
 
@@ -184,7 +200,7 @@ class RvViewModel(application: Application) : AndroidViewModel(application) {
                 val remainder = intent.getStringExtra(RvWakeWordService.EXTRA_WAKE_REMAINDER).orEmpty()
                 appendMessage(
                     role = "assistant",
-                    text = if (remainder.isNotBlank()) "Heard wake command: \"$remainder\"" else "Haan, batao kya karna hai?"
+                    text = if (remainder.isNotBlank()) "Heard wake command: \"$remainder\"" else AarviPersona.WAKE_REPLY
                 )
             }
         }
@@ -198,6 +214,8 @@ class RvViewModel(application: Application) : AndroidViewModel(application) {
             @Suppress("DEPRECATION")
             appContext.registerReceiver(wakeReceiver, filter)
         }
+
+        RvWakeWordService.notifyModelStatus(VoskWakeWordEngine.inspectModelStatus(appContext))
 
         viewModelScope.launch {
             settings.collect { s ->
@@ -319,6 +337,9 @@ class RvViewModel(application: Application) : AndroidViewModel(application) {
                 if (localMatch != null) {
                     val outcome = actionExecutor.execute(localMatch.toolCall, activeSettings, "")
                     val reply = outcome.speechText.ifBlank { localMatch.reply }
+                    if (outcome.requiresConfirmation != null) {
+                        _pendingConfirmation.value = outcome.requiresConfirmation
+                    }
                     appendMessage(
                         role = "assistant",
                         text = reply,
@@ -338,6 +359,22 @@ class RvViewModel(application: Application) : AndroidViewModel(application) {
                     )
                     if (activeSettings.autoSpeak) {
                         voiceController.speak(reply)
+                    }
+                    return@launch
+                }
+
+                // Respect Offline Only mode and live connectivity before calling Gemini
+                if (activeSettings.operatingMode == OperatingMode.OFFLINE_ONLY) {
+                    appendMessage(role = "assistant", text = AarviPersona.OFFLINE_ONLY_REPLY)
+                    if (activeSettings.autoSpeak) {
+                        voiceController.speak(AarviPersona.OFFLINE_ONLY_REPLY)
+                    }
+                    return@launch
+                }
+                if (!RvActionExecutor.isOnline(appContext)) {
+                    appendMessage(role = "assistant", text = AarviPersona.OFFLINE_REPLY, isError = true)
+                    if (activeSettings.autoSpeak) {
+                        voiceController.speak(AarviPersona.OFFLINE_REPLY)
                     }
                     return@launch
                 }
@@ -437,13 +474,14 @@ class RvViewModel(application: Application) : AndroidViewModel(application) {
         val pending = _pendingConfirmation.value ?: return
         _pendingConfirmation.value = null
         val outcome = actionExecutor.launchApprovedMessageDraft(pending)
+        val actionName = if (pending.kind == "call") "prepare_call" else "prepare_message"
         appendMessage(
             role = "assistant",
             text = outcome.summary,
             actions = listOf(
                 ActionRecord(
                     id = "confirm_${System.currentTimeMillis()}",
-                    name = "prepare_message",
+                    name = actionName,
                     status = outcome.status,
                     summary = outcome.summary,
                     externalUrl = outcome.externalUrl,
@@ -453,14 +491,18 @@ class RvViewModel(application: Application) : AndroidViewModel(application) {
             ),
             isError = !outcome.ok
         )
+        if (settings.value.autoSpeak && outcome.speechText.isNotBlank()) {
+            voiceController.speak(outcome.speechText)
+        }
     }
 
     fun cancelPendingMessage() {
         val pending = _pendingConfirmation.value ?: return
         _pendingConfirmation.value = null
+        val kindLabel = if (pending.kind == "call") "call" else "message draft"
         appendMessage(
             role = "system",
-            text = "Cancelled message draft to ${pending.recipient}. Nothing was opened or sent."
+            text = "Cancelled $kindLabel to ${pending.recipient}. Nothing was opened or sent."
         )
     }
 
@@ -547,6 +589,28 @@ class RvViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun downloadOfflineModel() {
+        if (_downloadingModel.value) return
+        viewModelScope.launch {
+            _downloadingModel.value = true
+            try {
+                val res = withContext(Dispatchers.IO) {
+                    VoskWakeWordEngine.ensureModelReady(appContext, forceRedownload = false) { progress ->
+                        RvWakeWordService.notifyModelStatus(progress)
+                    }
+                }
+                res.onSuccess {
+                    RvWakeWordService.notifyModelStatus(VoskWakeWordEngine.inspectModelStatus(appContext))
+                }.onFailure { err ->
+                    RvWakeWordService.notifyModelStatus("Error: ${err.message ?: "download failed"}")
+                }
+                refreshPermissions()
+            } finally {
+                _downloadingModel.value = false
+            }
+        }
+    }
+
     fun updateSettings(transform: (AssistantSettings) -> AssistantSettings) {
         viewModelScope.launch {
             settingsRepo.update(transform)
@@ -558,7 +622,7 @@ class RvViewModel(application: Application) : AndroidViewModel(application) {
             ConversationEntry(
                 id = "welcome_${System.currentTimeMillis()}",
                 role = "assistant",
-                text = "History cleared. Bolo, kya karna hai?",
+                text = "History cleared Boss. Bolo, kya karna hai?",
                 timestamp = nowLabel()
             )
         )
