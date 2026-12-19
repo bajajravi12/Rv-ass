@@ -148,7 +148,7 @@ fun PermissionsGuideScreen(
                     )
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        "Current state: ${status.wakeEngineStatus}. RV now uses a silent offline Vosk (en-IN) AudioRecord engine — no mic on/off chime loop while waiting. Once you say \"Hello RV\" or \"Hey RV\", RV opens the top popup and listens for your command.",
+                        "Current state: ${status.wakeEngineStatus}. Watch for 'Mic OK (XX%)' above to confirm AudioRecord hears your voice. Tip: swipe down Quick Settings -> Edit -> add 'RV Assistant' tile for an instant 1-tap floating popup on any screen with zero battery drain.",
                         fontSize = 12.sp,
                         color = RvColors.TextPrimary
                     )

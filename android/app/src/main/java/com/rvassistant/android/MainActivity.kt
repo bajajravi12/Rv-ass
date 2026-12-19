@@ -80,6 +80,7 @@ class MainActivity : ComponentActivity() {
                 val backendTest by viewModel.backendTest.collectAsState()
                 val testingBackend by viewModel.testingBackend.collectAsState()
                 val apiKeySaved by viewModel.apiKeySaved.collectAsState()
+                val keySlotsSaved by viewModel.keySlotsSaved.collectAsState()
                 val discoveredModels by viewModel.discoveredModels.collectAsState()
                 val discoveringModels by viewModel.discoveringModels.collectAsState()
 
@@ -202,13 +203,14 @@ class MainActivity : ComponentActivity() {
                         MainTab.SETTINGS -> SettingsScreen(
                             settings = settings,
                             apiKeySaved = apiKeySaved,
+                            keySlotsSaved = keySlotsSaved,
                             backendTest = backendTest,
                             testingBackend = testingBackend,
                             discoveredModels = discoveredModels,
                             discoveringModels = discoveringModels,
                             onUpdate = { transform -> viewModel.updateSettings(transform) },
-                            onSaveApiKey = { rawKey -> viewModel.saveApiKey(rawKey) },
-                            onClearApiKey = { viewModel.clearApiKey() },
+                            onSaveApiKeyAt = { slot, rawKey -> viewModel.saveApiKeyAt(slot, rawKey) },
+                            onClearApiKeyAt = { slot -> viewModel.clearApiKeyAt(slot) },
                             onDiscoverModels = { viewModel.discoverAvailableModels() },
                             onTestBackend = { viewModel.testBackendConnection() },
                             onClearHistory = { viewModel.clearHistory() }

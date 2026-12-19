@@ -123,4 +123,16 @@ class RvSecurityPolicyTest {
         assertTrue(RvSecurityPolicy.buildYouTubeSearchUrl("SSC JE").startsWith("https://www.youtube.com/results?search_query="))
         assertTrue(RvSecurityPolicy.buildWhatsAppDraftUrl("Meeting 5 baje").startsWith("https://wa.me/?text="))
     }
+
+    @Test
+    fun routesCommonCommandsOfflineWithoutApiKey() {
+        assertEquals("open_app", com.rvassistant.android.automation.RvLocalCommandRouter.match("YouTube kholo")?.toolCall?.name)
+        assertEquals("youtube_search", com.rvassistant.android.automation.RvLocalCommandRouter.match("YouTube pe Arijit Singh search karo")?.toolCall?.name)
+        assertEquals("web_search", com.rvassistant.android.automation.RvLocalCommandRouter.match("Google pe Rajasthan JEN search karo")?.toolCall?.name)
+        assertEquals("lock_screen", com.rvassistant.android.automation.RvLocalCommandRouter.match("phone lock karo")?.toolCall?.name)
+        assertEquals("open_system_panel", com.rvassistant.android.automation.RvLocalCommandRouter.match("mobile data on")?.toolCall?.name)
+        assertEquals("open_system_panel", com.rvassistant.android.automation.RvLocalCommandRouter.match("wifi off")?.toolCall?.name)
+        assertEquals("scroll_screen", com.rvassistant.android.automation.RvLocalCommandRouter.match("go back")?.toolCall?.name)
+        assertNull(com.rvassistant.android.automation.RvLocalCommandRouter.match("explain black holes in simple Hindi"))
+    }
 }

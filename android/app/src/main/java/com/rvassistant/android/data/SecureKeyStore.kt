@@ -11,13 +11,14 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 /**
- * Stores the user's personal Gemini API key encrypted locally on-device using
- * the hardware-backed Android Keystore (AES-256-GCM). No extra dependencies required.
- * Keys are never logged, transmitted to third-party servers, or bundled in the APK.
+ * Stores up to 3 user-provided Gemini API keys encrypted locally on-device using
+ * the hardware-backed Android Keystore (AES-256-GCM).
+ * Keys are never logged, uploaded to GitHub, or transmitted to third-party servers.
  */
 class SecureKeyStore(context: Context) {
 
     companion object {
+        const val MAX_KEYS = 3
         private const val KEYSTORE_PROVIDER = "AndroidKeyStore"
         private const val KEY_ALIAS = "rv_assistant_gemini_aes_key"
         private const val PREFS_NAME = "rv_secure_key_prefs"
@@ -28,6 +29,12 @@ class SecureKeyStore(context: Context) {
     }
 
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    private fun encKeyName(slot: Int): String =
+        if (slot == 0) PREF_ENCRYPTED_KEY else "${PREF_ENCRYPTED_KEY}_$slot"
+
+    private fun ivKeyName(slot: Int): String =
+        if (slot == 0) PREF_IV else "${PREF_IV}_$slot"
 
     private fun getOrCreateSecretKey(): SecretKey {
         val ks = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
@@ -47,10 +54,13 @@ class SecureKeyStore(context: Context) {
         return keyGen.generateKey()
     }
 
-    fun saveApiKey(rawKey: String): Boolean {
+    fun saveApiKey(rawKey: String): Boolean = saveApiKeyAt(0, rawKey)
+
+    fun saveApiKeyAt(slot: Int, rawKey: String): Boolean {
+        val safeSlot = slot.coerceIn(0, MAX_KEYS - 1)
         val cleaned = rawKey.trim()
         if (cleaned.isEmpty()) {
-            clearApiKey()
+            clearApiKeyAt(safeSlot)
             return true
         }
         return runCatching {
@@ -59,16 +69,19 @@ class SecureKeyStore(context: Context) {
             val encrypted = cipher.doFinal(cleaned.toByteArray(Charsets.UTF_8))
             val iv = cipher.iv
             prefs.edit()
-                .putString(PREF_ENCRYPTED_KEY, Base64.encodeToString(encrypted, Base64.NO_WRAP))
-                .putString(PREF_IV, Base64.encodeToString(iv, Base64.NO_WRAP))
+                .putString(encKeyName(safeSlot), Base64.encodeToString(encrypted, Base64.NO_WRAP))
+                .putString(ivKeyName(safeSlot), Base64.encodeToString(iv, Base64.NO_WRAP))
                 .apply()
             true
         }.getOrDefault(false)
     }
 
-    fun getApiKey(): String {
-        val encB64 = prefs.getString(PREF_ENCRYPTED_KEY, null) ?: return ""
-        val ivB64 = prefs.getString(PREF_IV, null) ?: return ""
+    fun getApiKey(): String = getApiKeyAt(0)
+
+    fun getApiKeyAt(slot: Int): String {
+        val safeSlot = slot.coerceIn(0, MAX_KEYS - 1)
+        val encB64 = prefs.getString(encKeyName(safeSlot), null) ?: return ""
+        val ivB64 = prefs.getString(ivKeyName(safeSlot), null) ?: return ""
         return runCatching {
             val encBytes = Base64.decode(encB64, Base64.NO_WRAP)
             val ivBytes = Base64.decode(ivB64, Base64.NO_WRAP)
@@ -78,9 +91,29 @@ class SecureKeyStore(context: Context) {
         }.getOrDefault("")
     }
 
-    fun hasApiKey(): Boolean = prefs.contains(PREF_ENCRYPTED_KEY) && getApiKey().isNotBlank()
+    fun getAllApiKeys(): List<String> =
+        (0 until MAX_KEYS)
+            .map { getApiKeyAt(it).trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
 
-    fun clearApiKey() {
-        prefs.edit().remove(PREF_ENCRYPTED_KEY).remove(PREF_IV).apply()
+    fun getKeySlotsStatus(): List<Boolean> =
+        (0 until MAX_KEYS).map { getApiKeyAt(it).isNotBlank() }
+
+    fun hasApiKey(): Boolean = getAllApiKeys().isNotEmpty()
+
+    fun clearApiKey() = clearApiKeyAt(0)
+
+    fun clearApiKeyAt(slot: Int) {
+        val safeSlot = slot.coerceIn(0, MAX_KEYS - 1)
+        prefs.edit().remove(encKeyName(safeSlot)).remove(ivKeyName(safeSlot)).apply()
+    }
+
+    fun clearAllApiKeys() {
+        val editor = prefs.edit()
+        for (i in 0 until MAX_KEYS) {
+            editor.remove(encKeyName(i)).remove(ivKeyName(i))
+        }
+        editor.apply()
     }
 }

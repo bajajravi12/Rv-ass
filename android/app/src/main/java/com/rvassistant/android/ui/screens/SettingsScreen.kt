@@ -52,18 +52,21 @@ import com.rvassistant.android.ui.theme.RvColors
 fun SettingsScreen(
     settings: AssistantSettings,
     apiKeySaved: Boolean,
+    keySlotsSaved: List<Boolean>,
     backendTest: BackendTestResult?,
     testingBackend: Boolean,
     discoveredModels: List<String>,
     discoveringModels: Boolean,
     onUpdate: ((AssistantSettings) -> AssistantSettings) -> Unit,
-    onSaveApiKey: (String) -> Boolean,
-    onClearApiKey: () -> Unit,
+    onSaveApiKeyAt: (Int, String) -> Boolean,
+    onClearApiKeyAt: (Int) -> Unit,
     onDiscoverModels: () -> Unit,
     onTestBackend: () -> Unit,
     onClearHistory: () -> Unit
 ) {
-    var apiKeyDraft by remember { mutableStateOf("") }
+    var keyDraft1 by remember { mutableStateOf("") }
+    var keyDraft2 by remember { mutableStateOf("") }
+    var keyDraft3 by remember { mutableStateOf("") }
     var apiKeyNotice by remember { mutableStateOf<String?>(null) }
     var urlDraft by remember(settings.backendBaseUrl) { mutableStateOf(settings.backendBaseUrl) }
     var wakeDraft by remember(settings.wakeWordPhrase) { mutableStateOf(settings.wakeWordPhrase) }
@@ -135,90 +138,116 @@ fun SettingsScreen(
                     HorizontalDivider(color = RvColors.BorderHairline)
 
                     if (settings.connectionMode == ConnectionMode.DIRECT_KEY) {
-                        Text("Your Personal Gemini API Key", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = RvColors.TextPrimary)
+                        val savedCount = keySlotsSaved.count { it }
+                        val slotDrafts = listOf(keyDraft1, keyDraft2, keyDraft3)
+                        val slotLabels = listOf("Primary Key #1", "Backup Key #2 (Optional)", "Backup Key #3 (Optional)")
+                        val updateDraft: (Int, String) -> Unit = { idx, value ->
+                            when (idx) {
+                                0 -> keyDraft1 = value
+                                1 -> keyDraft2 = value
+                                else -> keyDraft3 = value
+                            }
+                        }
+
+                        Text("Your Gemini API Keys (Auto-Failover)", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = RvColors.TextPrimary)
                         Surface(
                             shape = RoundedCornerShape(8.dp),
-                            color = if (apiKeySaved) RvColors.SuccessSoft else RvColors.Canvas
+                            color = if (savedCount > 0) RvColors.SuccessSoft else RvColors.Canvas
                         ) {
                             Text(
-                                text = if (apiKeySaved) {
-                                    "Key saved encrypted on device (Android Keystore AES-256-GCM)"
+                                text = if (savedCount > 0) {
+                                    "$savedCount / 3 keys saved encrypted locally (Android Keystore). Auto-switches on 429/503 high demand."
                                 } else {
-                                    "No API key saved yet. Create a free key in Google AI Studio and paste it below."
+                                    "No API key saved yet. Basic phone commands (open app, lock, YouTube search, data/Wi-Fi panel) still work WITHOUT a key!"
                                 },
                                 fontSize = 11.sp,
-                                color = if (apiKeySaved) RvColors.SuccessPrimary else RvColors.TextSecondary,
+                                color = if (savedCount > 0) RvColors.SuccessPrimary else RvColors.TextSecondary,
                                 modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp)
                             )
                         }
-                        OutlinedTextField(
-                            value = apiKeyDraft,
-                            onValueChange = { apiKeyDraft = it },
-                            label = { Text("Paste Gemini API Key") },
-                            placeholder = { Text("AIza...") },
-                            visualTransformation = PasswordVisualTransformation(),
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(
-                                onClick = {
-                                    val cleaned = apiKeyDraft.trim()
-                                    if (cleaned.isEmpty()) {
-                                        apiKeyNotice = "Paste a valid Gemini API key first."
-                                    } else {
-                                        val ok = onSaveApiKey(cleaned)
-                                        apiKeyDraft = ""
-                                        apiKeyNotice = if (ok) "API key encrypted and saved locally." else "Could not encrypt API key on this device."
+
+                        for (slot in 0 until 3) {
+                            val isSaved = keySlotsSaved.getOrNull(slot) == true
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                OutlinedTextField(
+                                    value = slotDrafts[slot],
+                                    onValueChange = { v -> updateDraft(slot, v) },
+                                    label = { Text(if (isSaved) "${slotLabels[slot]} · Saved" else slotLabels[slot]) },
+                                    placeholder = { Text("AIza...") },
+                                    visualTransformation = PasswordVisualTransformation(),
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            val cleaned = slotDrafts[slot].trim()
+                                            if (cleaned.isEmpty()) {
+                                                apiKeyNotice = "Paste a valid key in ${slotLabels[slot]} first."
+                                            } else {
+                                                val ok = onSaveApiKeyAt(slot, cleaned)
+                                                updateDraft(slot, "")
+                                                apiKeyNotice = if (ok) {
+                                                    "Key #${slot + 1} saved encrypted on device."
+                                                } else {
+                                                    "Could not save Key #${slot + 1} in Android Keystore."
+                                                }
+                                            }
+                                        },
+                                        shape = RoundedCornerShape(8.dp)
+                                    ) {
+                                        Text(if (isSaved) "Update #${slot + 1}" else "Save #${slot + 1}", fontSize = 12.sp)
                                     }
-                                },
-                                shape = RoundedCornerShape(8.dp)
-                            ) {
-                                Text("Save Key", fontSize = 12.sp)
-                            }
-                            if (apiKeySaved) {
-                                OutlinedButton(
-                                    onClick = {
-                                        onClearApiKey()
-                                        apiKeyDraft = ""
-                                        apiKeyNotice = "API key removed from this device."
-                                    },
-                                    shape = RoundedCornerShape(8.dp),
-                                    border = BorderStroke(1.dp, Color(0xFFFCA5A5)),
-                                    colors = ButtonDefaults.outlinedButtonColors(
-                                        containerColor = RvColors.DangerSoft,
-                                        contentColor = RvColors.DangerPrimary
-                                    )
-                                ) {
-                                    Text("Remove", fontSize = 12.sp)
-                                }
-                            }
-                            Button(
-                                onClick = {
-                                    val cleaned = apiKeyDraft.trim()
-                                    if (cleaned.isNotEmpty()) {
-                                        onSaveApiKey(cleaned)
-                                        apiKeyDraft = ""
+                                    if (isSaved) {
+                                        OutlinedButton(
+                                            onClick = {
+                                                onClearApiKeyAt(slot)
+                                                updateDraft(slot, "")
+                                                apiKeyNotice = "Key #${slot + 1} removed."
+                                            },
+                                            shape = RoundedCornerShape(8.dp),
+                                            border = BorderStroke(1.dp, Color(0xFFFCA5A5)),
+                                            colors = ButtonDefaults.outlinedButtonColors(
+                                                containerColor = RvColors.DangerSoft,
+                                                contentColor = RvColors.DangerPrimary
+                                            )
+                                        ) {
+                                            Text("Remove", fontSize = 12.sp)
+                                        }
                                     }
-                                    apiKeyNotice = null
-                                    onTestBackend()
-                                },
-                                enabled = !testingBackend,
-                                shape = RoundedCornerShape(8.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = RvColors.AccentPrimary)
-                            ) {
-                                if (testingBackend) {
-                                    CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = Color.White)
-                                    Spacer(Modifier.width(6.dp))
                                 }
-                                Text(if (testingBackend) "Testing..." else "Test", fontSize = 12.sp)
                             }
                         }
+
+                        Button(
+                            onClick = {
+                                for (slot in 0 until 3) {
+                                    val cleaned = slotDrafts[slot].trim()
+                                    if (cleaned.isNotEmpty()) {
+                                        onSaveApiKeyAt(slot, cleaned)
+                                        updateDraft(slot, "")
+                                    }
+                                }
+                                apiKeyNotice = null
+                                onTestBackend()
+                            },
+                            enabled = !testingBackend,
+                            shape = RoundedCornerShape(8.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = RvColors.AccentPrimary),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            if (testingBackend) {
+                                CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = Color.White)
+                                Spacer(Modifier.width(6.dp))
+                            }
+                            Text(if (testingBackend) "Testing Keys & Models..." else "Test Saved Keys (Auto-Fallback)", fontSize = 12.sp)
+                        }
+
                         if (apiKeyNotice != null) {
                             Text(apiKeyNotice.orEmpty(), fontSize = 11.sp, color = RvColors.TextSecondary)
                         }
                         Text(
-                            "Stored strictly inside Android Keystore on this phone. Never sent to GitHub or any RV server.",
+                            "Note: Saving a key works offline even when Gemini has 503 high demand. Keys stay strictly inside Android Keystore on this phone.",
                             fontSize = 11.sp,
                             color = RvColors.TextSecondary
                         )

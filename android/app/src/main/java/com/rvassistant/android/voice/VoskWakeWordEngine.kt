@@ -12,11 +12,11 @@ import java.io.File
 import java.io.FileOutputStream
 import java.util.concurrent.TimeUnit
 import java.util.zip.ZipInputStream
+import kotlin.math.sqrt
 
 /**
  * Silent, always-on offline wake-word engine powered by Vosk (AudioRecord 16kHz PCM).
- * Unlike looping Android SpeechRecognizer, this NEVER triggers system mic on/off chimes
- * and sends zero idle microphone audio over the network.
+ * Never triggers SpeechRecognizer chimes and sends zero idle microphone audio over the network.
  */
 class VoskWakeWordEngine private constructor(
     private val model: Model,
@@ -28,7 +28,11 @@ class VoskWakeWordEngine private constructor(
     @Volatile
     private var lastTriggerMs: Long = 0L
 
-    private val cooldownMs = 2500L
+    @Volatile
+    var onDebugHearing: ((rmsPercent: Int, heardText: String) -> Unit)? = null
+
+    private var lastDebugEmitMs: Long = 0L
+    private val cooldownMs = 2200L
 
     private val wakeMatches = setOf(
         "hello are we",
@@ -36,6 +40,8 @@ class VoskWakeWordEngine private constructor(
         "hi are we",
         "ok are we",
         "okay are we",
+        "hello our we",
+        "hey our we",
         "hello r v",
         "hey r v",
         "hi r v",
@@ -53,8 +59,21 @@ class VoskWakeWordEngine private constructor(
         "rv"
     )
 
+    private fun computeRmsPercent(pcm16: ShortArray, count: Int): Int {
+        if (count <= 0) return 0
+        var sumSq = 0.0
+        for (i in 0 until count) {
+            val s = pcm16[i].toDouble() / 32768.0
+            sumSq += s * s
+        }
+        val rms = sqrt(sumSq / count)
+        return (rms * 420.0).toInt().coerceIn(0, 100)
+    }
+
     override fun processFrame(pcm16: ShortArray, readCount: Int): Boolean {
         val now = System.currentTimeMillis()
+        val rmsPct = computeRmsPercent(pcm16, readCount)
+
         if (now - lastTriggerMs < cooldownMs) {
             return false
         }
@@ -68,13 +87,19 @@ class VoskWakeWordEngine private constructor(
             ""
         }
 
-        if (detectedText.isEmpty() || detectedText == "[unk]") return false
+        val cleanHeard = if (detectedText == "[unk]") "" else detectedText
+        if (now - lastDebugEmitMs >= 900L) {
+            lastDebugEmitMs = now
+            onDebugHearing?.invoke(rmsPct, cleanHeard)
+        }
+
+        if (cleanHeard.isEmpty()) return false
 
         val matched = wakeMatches.any { phrase ->
-            detectedText == phrase ||
-                detectedText.startsWith("$phrase ") ||
-                detectedText.endsWith(" $phrase") ||
-                detectedText.contains(" $phrase ")
+            cleanHeard == phrase ||
+                cleanHeard.startsWith("$phrase ") ||
+                cleanHeard.endsWith(" $phrase") ||
+                cleanHeard.contains(" $phrase ")
         }
         if (matched) {
             lastTriggerMs = now
@@ -100,12 +125,15 @@ class VoskWakeWordEngine private constructor(
             "https://alphacephei.com/vosk/models/vosk-model-small-en-in-0.4.zip"
         private const val SAMPLE_RATE = 16000.0f
 
+        // Phonetic dictionary phrases safe for Vosk en-IN vocabulary
         private val GRAMMAR_PHRASES = listOf(
             "hello are we",
             "hey are we",
             "hi are we",
             "ok are we",
             "okay are we",
+            "hello our we",
+            "hey our we",
             "hello r v",
             "hey r v",
             "hi r v",
@@ -124,11 +152,6 @@ class VoskWakeWordEngine private constructor(
             "[unk]"
         )
 
-        /**
-         * Prepares the Vosk model directory from APK assets (instant, offline) or,
-         * if not bundled in assets, downloads it once into app-private filesDir.
-         * Must be called from a background thread (IO).
-         */
         fun loadOrCreate(
             context: Context,
             onProgress: (String) -> Unit
@@ -151,7 +174,12 @@ class VoskWakeWordEngine private constructor(
                 onProgress("Starting silent offline wake engine...")
                 val model = Model(targetDir.absolutePath)
                 val grammar = JSONArray(GRAMMAR_PHRASES).toString()
-                val recognizer = Recognizer(model, SAMPLE_RATE, grammar)
+                val recognizer = runCatching {
+                    Recognizer(model, SAMPLE_RATE, grammar)
+                }.getOrElse {
+                    // Fallback to open vocabulary if device/model rejects constrained grammar
+                    Recognizer(model, SAMPLE_RATE)
+                }
                 VoskWakeWordEngine(model, recognizer)
             }
         }

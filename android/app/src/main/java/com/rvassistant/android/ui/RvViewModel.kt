@@ -15,6 +15,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.rvassistant.android.automation.RvAccessibilityService
 import com.rvassistant.android.automation.RvActionExecutor
+import com.rvassistant.android.automation.RvLocalCommandRouter
 import com.rvassistant.android.data.DirectGeminiClient
 import com.rvassistant.android.data.GeminiBackendClient
 import com.rvassistant.android.data.SecureKeyStore
@@ -53,6 +54,9 @@ class RvViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _apiKeySaved = MutableStateFlow(keyStore.hasApiKey())
     val apiKeySaved: StateFlow<Boolean> = _apiKeySaved
+
+    private val _keySlotsSaved = MutableStateFlow(keyStore.getKeySlotsStatus())
+    val keySlotsSaved: StateFlow<List<Boolean>> = _keySlotsSaved
 
     val settings: StateFlow<AssistantSettings> = settingsRepo.settingsFlow.stateIn(
         scope = viewModelScope,
@@ -309,16 +313,46 @@ class RvViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             try {
                 val activeSettings = settingsRepo.settingsFlow.first()
-                val activeModelId = activeSettings.effectiveModelId()
-                val directApiKey = if (activeSettings.connectionMode == ConnectionMode.DIRECT_KEY) {
-                    keyStore.getApiKey()
-                } else {
-                    ""
+
+                // Try instant offline local command router first (works with ZERO API key & ZERO 429/503!)
+                val localMatch = RvLocalCommandRouter.match(text)
+                if (localMatch != null) {
+                    val outcome = actionExecutor.execute(localMatch.toolCall, activeSettings, "")
+                    val reply = outcome.speechText.ifBlank { localMatch.reply }
+                    appendMessage(
+                        role = "assistant",
+                        text = reply,
+                        actions = listOf(
+                            ActionRecord(
+                                id = localMatch.toolCall.id,
+                                name = localMatch.toolCall.name,
+                                status = outcome.status,
+                                summary = outcome.summary,
+                                externalUrl = outcome.externalUrl,
+                                realDevice = true,
+                                timestamp = nowLabel()
+                            )
+                        ),
+                        sources = outcome.sources,
+                        isError = !outcome.ok
+                    )
+                    if (activeSettings.autoSpeak) {
+                        voiceController.speak(reply)
+                    }
+                    return@launch
                 }
+
+                val activeModelId = activeSettings.effectiveModelId()
+                val directApiKeys = if (activeSettings.connectionMode == ConnectionMode.DIRECT_KEY) {
+                    keyStore.getAllApiKeys()
+                } else {
+                    emptyList()
+                }
+                val directApiKey = directApiKeys.firstOrNull().orEmpty()
                 val screenContext = buildRealScreenContext(activeSettings)
                 val turn = if (activeSettings.connectionMode == ConnectionMode.DIRECT_KEY) {
-                    directClient.sendTurn(
-                        apiKey = directApiKey,
+                    directClient.sendTurnWithKeys(
+                        apiKeys = directApiKeys,
                         message = text,
                         modelId = activeModelId,
                         languageCode = activeSettings.language.code,
@@ -448,16 +482,22 @@ class RvViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
-    fun saveApiKey(rawKey: String): Boolean {
-        val saved = keyStore.saveApiKey(rawKey)
+    fun saveApiKey(rawKey: String): Boolean = saveApiKeyAt(0, rawKey)
+
+    fun saveApiKeyAt(slot: Int, rawKey: String): Boolean {
+        val saved = keyStore.saveApiKeyAt(slot, rawKey)
         _apiKeySaved.value = keyStore.hasApiKey()
+        _keySlotsSaved.value = keyStore.getKeySlotsStatus()
         _backendTest.value = null
         return saved
     }
 
-    fun clearApiKey() {
-        keyStore.clearApiKey()
-        _apiKeySaved.value = false
+    fun clearApiKey() = clearApiKeyAt(0)
+
+    fun clearApiKeyAt(slot: Int) {
+        keyStore.clearApiKeyAt(slot)
+        _apiKeySaved.value = keyStore.hasApiKey()
+        _keySlotsSaved.value = keyStore.getKeySlotsStatus()
         _backendTest.value = null
     }
 
@@ -465,8 +505,12 @@ class RvViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             _discoveringModels.value = true
             try {
-                val key = keyStore.getApiKey()
-                val models = directClient.discoverGenerateContentModels(key)
+                val keys = keyStore.getAllApiKeys()
+                var models: List<String> = emptyList()
+                for (k in keys) {
+                    models = directClient.discoverGenerateContentModels(k)
+                    if (models.isNotEmpty()) break
+                }
                 _discoveredModels.value = models
                 if (models.isNotEmpty()) {
                     val best = models.first()
@@ -484,14 +528,13 @@ class RvViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 val s = settingsRepo.settingsFlow.first()
                 val result = if (s.connectionMode == ConnectionMode.DIRECT_KEY) {
-                    val key = keyStore.getApiKey()
-                    val res = directClient.testConnection(key, s.effectiveModelId())
+                    val keys = keyStore.getAllApiKeys()
+                    val res = directClient.testConnectionWithKeys(keys, s.effectiveModelId())
                     if (res.ok && res.model.isNotBlank()) {
                         settingsRepo.update { it.copy(customDirectModelId = res.model) }
                     }
-                    // Refresh discovered list on failure or first run
-                    if (!res.ok || _discoveredModels.value.isEmpty()) {
-                        _discoveredModels.value = directClient.discoverGenerateContentModels(key)
+                    if ((!res.ok || _discoveredModels.value.isEmpty()) && keys.isNotEmpty()) {
+                        _discoveredModels.value = directClient.discoverGenerateContentModels(keys.first())
                     }
                     res
                 } else {

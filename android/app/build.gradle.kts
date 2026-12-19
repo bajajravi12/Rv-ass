@@ -26,6 +26,9 @@ android {
             useSupportLibrary = true
         }
         buildConfigField("String", "DEFAULT_BACKEND_URL", "\"$defaultBackendUrl\"")
+        ndk {
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+        }
     }
 
     val releaseStore = providers.environmentVariable("RV_KEYSTORE_PATH").orNull

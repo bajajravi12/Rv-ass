@@ -28,6 +28,7 @@ import androidx.core.content.ContextCompat
 import com.rvassistant.android.MainActivity
 import com.rvassistant.android.automation.RvAccessibilityService
 import com.rvassistant.android.automation.RvActionExecutor
+import com.rvassistant.android.automation.RvLocalCommandRouter
 import com.rvassistant.android.data.DirectGeminiClient
 import com.rvassistant.android.data.GeminiBackendClient
 import com.rvassistant.android.data.SecureKeyStore
@@ -72,6 +73,7 @@ class RvWakeWordService : Service(), TextToSpeech.OnInitListener {
         const val ACTION_STOP = "com.rvassistant.android.ACTION_STOP_WAKE_WORD"
         const val ACTION_PAUSE = "com.rvassistant.android.ACTION_PAUSE_WAKE_WORD"
         const val ACTION_RESUME = "com.rvassistant.android.ACTION_RESUME_WAKE_WORD"
+        const val ACTION_SUMMON_POPUP = "com.rvassistant.android.ACTION_SUMMON_POPUP"
         const val ACTION_WAKE_TRIGGERED = "com.rvassistant.android.WAKE_TRIGGERED"
         const val EXTRA_WAKE_REMAINDER = "extra_wake_remainder"
 
@@ -161,6 +163,23 @@ class RvWakeWordService : Service(), TextToSpeech.OnInitListener {
                 }
                 return START_STICKY
             }
+            ACTION_SUMMON_POPUP -> {
+                ensureChannels()
+                val notif = buildForegroundNotification("RV Assistant popup active")
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    startForeground(
+                        NOTIFICATION_ID,
+                        notif,
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+                    )
+                } else {
+                    startForeground(NOTIFICATION_ID, notif)
+                }
+                running.set(true)
+                _isRunning.value = true
+                mainHandler.post { onWakePhraseDetected() }
+                return START_STICKY
+            }
         }
 
         val micGranted = ContextCompat.checkSelfPermission(
@@ -223,6 +242,12 @@ class RvWakeWordService : Service(), TextToSpeech.OnInitListener {
             }
 
             loaded.onSuccess { voskEngine ->
+                voskEngine.onDebugHearing = { rmsPct, heard ->
+                    if (running.get() && !paused.get() && !handlingCommand.get()) {
+                        val heardLabel = if (heard.isNotBlank()) " · Heard: \"$heard\"" else ""
+                        _engineStatus.value = "Mic OK (${rmsPct}%)$heardLabel"
+                    }
+                }
                 activeEngine = voskEngine
                 ownedEngine = true
                 val msg = "Silent wake active — say \"Hello RV\" or \"Hey RV\""
@@ -409,20 +434,34 @@ class RvWakeWordService : Service(), TextToSpeech.OnInitListener {
         }
         serviceScope.launch {
             val activeSettings = settingsRepo.settingsFlow.first()
-            val modelId = activeSettings.effectiveModelId()
-            val apiKey = if (activeSettings.connectionMode == ConnectionMode.DIRECT_KEY) {
-                keyStore.getApiKey()
-            } else {
-                ""
+            val localMatch = RvLocalCommandRouter.match(command)
+            if (localMatch != null) {
+                val outcome = actionExecutor.execute(localMatch.toolCall, activeSettings, "")
+                val reply = outcome.speechText.ifBlank { localMatch.reply }
+                if (activeSettings.autoSpeak && ttsReady) {
+                    tts?.language = Locale.forLanguageTag(activeSettings.language.speechLocale)
+                    tts?.setSpeechRate(activeSettings.speechRate)
+                    tts?.speak(reply.replace(Regex("https?://\\S+"), ""), TextToSpeech.QUEUE_FLUSH, null, "rv_bg_local_${System.currentTimeMillis()}")
+                }
+                finishPopupTurn(reply, usingOverlay, 3800L)
+                return@launch
             }
+
+            val modelId = activeSettings.effectiveModelId()
+            val apiKeys = if (activeSettings.connectionMode == ConnectionMode.DIRECT_KEY) {
+                keyStore.getAllApiKeys()
+            } else {
+                emptyList()
+            }
+            val apiKey = apiKeys.firstOrNull().orEmpty()
             val screenCtx = RvAccessibilityService.instance?.let { ax ->
                 val (pkg, label) = ax.getForegroundAppLabel()
                 "Foreground app: $label ($pkg)."
             } ?: "AccessibilityService not connected."
 
             val turn = if (activeSettings.connectionMode == ConnectionMode.DIRECT_KEY) {
-                directClient.sendTurn(
-                    apiKey = apiKey,
+                directClient.sendTurnWithKeys(
+                    apiKeys = apiKeys,
                     message = command,
                     modelId = modelId,
                     languageCode = activeSettings.language.code,

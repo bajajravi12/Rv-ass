@@ -268,9 +268,61 @@ class DirectGeminiClient {
                 val detail = apiMsg.take(160).ifBlank { "Model not found for this API key." }
                 "Model unavailable (HTTP 404): $detail"
             }
-            429 -> "Gemini API quota/rate limit reached (HTTP 429). Wait briefly and try again."
+            429 -> "Gemini API quota/rate limit reached (HTTP 429). Add a backup key in Settings or wait briefly."
+            503 -> "Gemini model is experiencing high demand (HTTP 503). Switching to backup model/key or try again shortly."
             else -> if (apiMsg.isNotBlank()) "HTTP $code: ${apiMsg.take(160)}" else "Gemini API returned HTTP $code."
         }
+    }
+
+    suspend fun testConnectionWithKeys(apiKeys: List<String>, modelId: String): BackendTestResult {
+        val cleaned = apiKeys.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        if (cleaned.isEmpty()) {
+            return BackendTestResult(
+                ok = false,
+                model = resolveDirectModel(modelId),
+                message = "No Gemini API key saved. Basic phone commands still work without a key!",
+                timestamp = nowStamp()
+            )
+        }
+        var lastResult: BackendTestResult? = null
+        cleaned.forEachIndexed { idx, key ->
+            val res = testConnection(key, modelId)
+            if (res.ok) {
+                val tag = if (cleaned.size > 1) " (Key #${idx + 1})" else ""
+                return res.copy(message = res.message + tag)
+            }
+            lastResult = res.copy(message = "Key #${idx + 1}: ${res.message}")
+        }
+        return lastResult ?: BackendTestResult(
+            ok = false,
+            model = resolveDirectModel(modelId),
+            message = "All configured API keys failed.",
+            timestamp = nowStamp()
+        )
+    }
+
+    suspend fun sendTurnWithKeys(
+        apiKeys: List<String>,
+        message: String,
+        modelId: String,
+        languageCode: String,
+        screenContext: String,
+        history: List<ConversationEntry>
+    ): TurnResponse {
+        val cleaned = apiKeys.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        if (cleaned.isEmpty()) {
+            return TurnResponse(
+                ok = false,
+                error = "No Gemini API key saved yet. Basic phone commands (open app, YouTube/Google search, lock, data/Wi-Fi panel) work without a key. For AI chat, add your free key in Settings."
+            )
+        }
+        var lastErr = "All configured API keys failed."
+        cleaned.forEachIndexed { idx, key ->
+            val res = sendTurn(key, message, modelId, languageCode, screenContext, history)
+            if (res.ok) return res
+            lastErr = "Key #${idx + 1}: ${res.error ?: "failed"}"
+        }
+        return TurnResponse(ok = false, error = lastErr)
     }
 
     suspend fun testConnection(apiKey: String, modelId: String): BackendTestResult =
@@ -318,11 +370,19 @@ class DirectGeminiClient {
                         )
                     }
 
-                    // Auto-discover available models if the selected model returns HTTP 404
-                    if (resp.code == 404) {
+                    // Auto-discover & fallback across available models on HTTP 404, 429, or 503 (high demand)
+                    if (resp.code == 404 || resp.code == 429 || resp.code == 503) {
+                        val defaults = listOf(
+                            "gemini-3.5-flash-lite",
+                            "gemini-2.5-flash-lite",
+                            "gemini-helium",
+                            "gemini-2.5-flash"
+                        )
                         val discovered = discoverGenerateContentModels(key)
+                        val candidates = (defaults + discovered)
+                            .distinct()
                             .filterNot { it.equals(activeModel, ignoreCase = true) }
-                        for (candidate in discovered.take(3)) {
+                        for (candidate in candidates.take(4)) {
                             val retryRes = runCatching {
                                 client.newCall(buildReq(candidate)).execute().use { r2 ->
                                     val raw2 = r2.body?.string().orEmpty()
@@ -435,10 +495,18 @@ class DirectGeminiClient {
                         resolvedModel = initialModel
                     )
                 }
-                if (resp.code == 404) {
+                if (resp.code == 404 || resp.code == 429 || resp.code == 503) {
+                    val defaults = listOf(
+                        "gemini-3.5-flash-lite",
+                        "gemini-2.5-flash-lite",
+                        "gemini-helium",
+                        "gemini-2.5-flash"
+                    )
                     val discovered = discoverGenerateContentModels(key)
+                    val candidates = (defaults + discovered)
+                        .distinct()
                         .filterNot { it.equals(initialModel, ignoreCase = true) }
-                    for (candidate in discovered.take(3)) {
+                    for (candidate in candidates.take(4)) {
                         val fallback = runCatching {
                             client.newCall(buildReq(candidate)).execute().use { r2 ->
                                 if (!r2.isSuccessful) return@use null
