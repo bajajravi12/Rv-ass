@@ -1,6 +1,9 @@
 package com.rvassistant.android
 
 import android.Manifest
+import android.app.KeyguardManager
+import android.content.Context
+import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
@@ -57,6 +60,24 @@ class MainActivity : ComponentActivity() {
 
     private val viewModel: RvViewModel by viewModels()
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        maybeRequestKeyguardDismiss(intent)
+    }
+
+    private fun maybeRequestKeyguardDismiss(intent: Intent?) {
+        if (intent?.getBooleanExtra(EXTRA_REQUEST_DISMISS_KEYGUARD, false) != true) return
+        val km = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager ?: return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && km.isKeyguardLocked) {
+            km.requestDismissKeyguard(this, object : KeyguardManager.KeyguardDismissCallback() {})
+        }
+    }
+
+    companion object {
+        const val EXTRA_REQUEST_DISMISS_KEYGUARD = "extra_request_dismiss_keyguard"
+    }
+
     override fun onResume() {
         super.onResume()
         viewModel.refreshPermissions()
@@ -74,6 +95,7 @@ class MainActivity : ComponentActivity() {
                     WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
             )
         }
+        maybeRequestKeyguardDismiss(intent)
 
         setContent {
             RvAssistantTheme {
@@ -95,6 +117,7 @@ class MainActivity : ComponentActivity() {
                 val discoveredModels by viewModel.discoveredModels.collectAsState()
                 val discoveringModels by viewModel.discoveringModels.collectAsState()
                 val downloadingModel by viewModel.downloadingModel.collectAsState()
+                val wakeWordFeedback by viewModel.wakeWordFeedback.collectAsState()
 
                 val micLauncher = rememberLauncherForActivityResult(
                     ActivityResultContracts.RequestPermission()
@@ -222,7 +245,9 @@ class MainActivity : ComponentActivity() {
                             discoveredModels = discoveredModels,
                             discoveringModels = discoveringModels,
                             downloadingModel = downloadingModel,
+                            wakeWordFeedback = wakeWordFeedback,
                             onUpdate = { transform -> viewModel.updateSettings(transform) },
+                            onSaveWakePhrase = { phrase -> viewModel.saveWakeWordPhrase(phrase) },
                             onSaveApiKeyAt = { slot, rawKey -> viewModel.saveApiKeyAt(slot, rawKey) },
                             onClearApiKeyAt = { slot -> viewModel.clearApiKeyAt(slot) },
                             onDiscoverModels = { viewModel.discoverAvailableModels() },

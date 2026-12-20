@@ -27,16 +27,38 @@ import kotlin.math.sqrt
  */
 class VoskWakeWordEngine private constructor(
     private val model: Model,
-    private val wakeRecognizer: Recognizer
+    private var wakeRecognizer: Recognizer,
+    private val cachedCommandRecognizer: Recognizer?,
+    initialWakePhrase: String
 ) : OfflineWakeWordEngine {
 
-    override val name: String = "Vosk Offline (en-IN · Vini)"
+    @Volatile
+    var activeWakePhrase: String = normalizePhrase(initialWakePhrase).ifBlank { "vini" }
+        private set
+
+    @Volatile
+    private var strictMatches: Set<String> = buildStrictVariants(activeWakePhrase)
+
+    @Volatile
+    private var relaxedMatches: Set<String> = buildRelaxedVariants(activeWakePhrase)
+
+    override val name: String
+        get() = "Vosk Offline (en-IN · $activeWakePhrase)"
+
+    private val wakeRecLock = Any()
+    private val cmdRecLock = Any()
 
     @Volatile
     private var lastTriggerMs: Long = 0L
 
     @Volatile
     private var suppressUntilMs: Long = 0L
+
+    @Volatile
+    private var pendingReset: Boolean = false
+
+    @Volatile
+    private var released: Boolean = false
 
     @Volatile
     var sensitivity: Float = 0.7f
@@ -68,7 +90,8 @@ class VoskWakeWordEngine private constructor(
         if (target > suppressUntilMs) {
             suppressUntilMs = target
         }
-        resetState()
+        // Defer JNI reset to the audio thread so main thread never blocks or collides with acceptWaveForm
+        pendingReset = true
     }
 
     private fun computeRmsPercent(pcm16: ShortArray, count: Int): Int {
@@ -106,13 +129,16 @@ class VoskWakeWordEngine private constructor(
     }
 
     private fun flushPreRollIntoRecognizer() {
-        if (preRollCount <= 0) return
+        if (preRollCount <= 0 || released) return
         val startIdx = (preRollWriteIdx - preRollCount + PRE_ROLL_CHUNKS) % PRE_ROLL_CHUNKS
-        for (offset in 0 until preRollCount) {
-            val slot = (startIdx + offset) % PRE_ROLL_CHUNKS
-            val len = preRollLengths[slot]
-            if (len > 0) {
-                runCatching { wakeRecognizer.acceptWaveForm(preRollSlots[slot], len) }
+        synchronized(wakeRecLock) {
+            if (released) return
+            for (offset in 0 until preRollCount) {
+                val slot = (startIdx + offset) % PRE_ROLL_CHUNKS
+                val len = preRollLengths[slot]
+                if (len > 0) {
+                    runCatching { wakeRecognizer.acceptWaveForm(preRollSlots[slot], len) }
+                }
             }
         }
         preRollCount = 0
@@ -120,6 +146,11 @@ class VoskWakeWordEngine private constructor(
     }
 
     override fun processFrame(pcm16: ShortArray, readCount: Int): Boolean {
+        if (released) return false
+        if (pendingReset) {
+            pendingReset = false
+            resetState()
+        }
         val now = System.currentTimeMillis()
         if (now < suppressUntilMs || now - lastTriggerMs < cooldownMs) {
             return false
@@ -152,7 +183,9 @@ class VoskWakeWordEngine private constructor(
                     vadActive = false
                     softCandidateHits = 0
                     lastSoftCandidateText = ""
-                    runCatching { wakeRecognizer.reset() }
+                    synchronized(wakeRecLock) {
+                        if (!released) runCatching { wakeRecognizer.reset() }
+                    }
                     pushPreRoll(pcm16, readCount)
                     return false
                 }
@@ -161,13 +194,16 @@ class VoskWakeWordEngine private constructor(
 
         // Stage 2: Constrained phonetic decoding + confidence verification
         var isFinal = false
-        val detectedText = try {
-            isFinal = wakeRecognizer.acceptWaveForm(pcm16, readCount)
-            val json = if (isFinal) wakeRecognizer.result else wakeRecognizer.partialResult
-            val key = if (isFinal) "text" else "partial"
-            JSONObject(json).optString(key).trim().lowercase()
-        } catch (_: Exception) {
-            ""
+        val detectedText = synchronized(wakeRecLock) {
+            if (released) return@synchronized ""
+            try {
+                isFinal = wakeRecognizer.acceptWaveForm(pcm16, readCount)
+                val json = if (isFinal) wakeRecognizer.result else wakeRecognizer.partialResult
+                val key = if (isFinal) "text" else "partial"
+                JSONObject(json).optString(key).trim().lowercase()
+            } catch (_: Exception) {
+                ""
+            }
         }
 
         val cleanHeard = if (detectedText == "[unk]") "" else detectedText
@@ -178,7 +214,7 @@ class VoskWakeWordEngine private constructor(
 
         if (cleanHeard.isEmpty()) return false
 
-        val stage2 = evaluateWakeCandidate(cleanHeard, sensitivity)
+        val stage2 = evaluateWakeCandidate(cleanHeard, sensitivity, strictMatches, relaxedMatches)
         when (stage2.tier) {
             WakeTier.NONE -> {
                 softCandidateHits = 0
@@ -217,12 +253,49 @@ class VoskWakeWordEngine private constructor(
     }
 
     /**
-     * Creates a separate open-vocabulary Recognizer sharing the already-loaded local Model
-     * for 100% offline command capture (zero network, zero Google cloud SpeechRecognizer).
+     * Thread-safe reusable offline command recognizer sharing the preloaded local Model.
+     * Eliminates 200-500ms JNI allocation stutter on every wake turn.
      */
-    fun createOfflineCommandRecognizer(): Recognizer? = runCatching {
-        Recognizer(model, SAMPLE_RATE)
-    }.getOrNull()
+    fun <T> useOfflineCommandRecognizer(block: (Recognizer) -> T): T? {
+        val rec = cachedCommandRecognizer ?: return null
+        return synchronized(cmdRecLock) {
+            if (released) return@synchronized null
+            runCatching { rec.reset() }
+            try {
+                block(rec)
+            } finally {
+                runCatching { rec.reset() }
+            }
+        }
+    }
+
+    /**
+     * Thread-safely rebuilds the constrained Vosk grammar Recognizer for a new custom wake phrase.
+     */
+    fun updateWakePhrase(newPhrase: String, context: Context): VocabCheck {
+        val normalized = normalizePhrase(newPhrase).ifBlank { "vini" }
+        val vocab = checkWakeWordVocabulary(context, normalized)
+        synchronized(wakeRecLock) {
+            if (released) return vocab
+            if (normalized == activeWakePhrase) return vocab
+            val newStrict = buildStrictVariants(normalized)
+            val newRelaxed = buildRelaxedVariants(normalized)
+            val grammarJson = buildGrammarJson(newStrict, newRelaxed)
+            val newRecognizer = runCatching {
+                Recognizer(model, SAMPLE_RATE, grammarJson)
+            }.getOrElse {
+                Recognizer(model, SAMPLE_RATE)
+            }
+            val oldRec = wakeRecognizer
+            wakeRecognizer = newRecognizer
+            activeWakePhrase = normalized
+            strictMatches = newStrict
+            relaxedMatches = newRelaxed
+            runCatching { oldRec.close() }
+        }
+        resetState()
+        return vocab
+    }
 
     fun resetState() {
         vadActive = false
@@ -231,11 +304,19 @@ class VoskWakeWordEngine private constructor(
         preRollWriteIdx = 0
         softCandidateHits = 0
         lastSoftCandidateText = ""
-        runCatching { wakeRecognizer.reset() }
+        synchronized(wakeRecLock) {
+            if (!released) runCatching { wakeRecognizer.reset() }
+        }
     }
 
     override fun release() {
-        runCatching { wakeRecognizer.close() }
+        released = true
+        synchronized(wakeRecLock) {
+            runCatching { wakeRecognizer.close() }
+        }
+        synchronized(cmdRecLock) {
+            runCatching { cachedCommandRecognizer?.close() }
+        }
         runCatching { model.close() }
     }
 
@@ -253,27 +334,41 @@ class VoskWakeWordEngine private constructor(
         internal const val PRE_ROLL_CHUNKS = 12      // 240ms circular buffer
         internal const val VAD_HANG_CHUNKS = 14      // 280ms hang time after speech ends
 
-        private val strictWakeMatches = setOf(
-            "vini",
-            "vinny",
-            "vinnie",
-            "veeni",
-            "wini",
-            "winnie"
+        private val DEFAULT_VINI_STRICT = setOf(
+            "vini", "vinny", "vinnie", "veeni", "wini", "winnie"
         )
 
-        private val relaxedWakeMatches = setOf(
-            "veeny",
-            "veni",
-            "bini",
-            "binny",
-            "we knee"
+        private val DEFAULT_VINI_RELAXED = setOf(
+            "veeny", "veni", "bini", "binny", "we knee"
         )
+
+        internal fun normalizePhrase(raw: String): String =
+            raw.trim().lowercase().replace(Regex("[^a-z0-9\\s]"), " ").replace(Regex("\\s+"), " ").trim()
+
+        internal fun buildStrictVariants(rawPhrase: String): Set<String> {
+            val norm = normalizePhrase(rawPhrase).ifBlank { "vini" }
+            return if (norm in DEFAULT_VINI_STRICT) DEFAULT_VINI_STRICT else setOf(norm)
+        }
+
+        internal fun buildRelaxedVariants(rawPhrase: String): Set<String> {
+            val norm = normalizePhrase(rawPhrase).ifBlank { "vini" }
+            return if (norm in DEFAULT_VINI_STRICT) {
+                DEFAULT_VINI_RELAXED
+            } else {
+                emptySet()
+            }
+        }
+
+        private fun buildGrammarJson(strict: Set<String>, relaxed: Set<String>): String {
+            val list = linkedSetOf<String>()
+            list.addAll(strict)
+            list.addAll(relaxed)
+            list.add("[unk]")
+            return JSONArray(list.toList()).toString()
+        }
 
         internal fun isSpeechLikeFrame(rmsPct: Int, zcr: Float, minRmsFloor: Int): Boolean {
             if (rmsPct < minRmsFloor) return false
-            // Human speech typically lives between ~0.015 and ~0.48 ZCR @ 16kHz;
-            // loud steady DC hum (<0.008) or pure white hiss (>0.65) is skipped in Stage 1.
             return if (rmsPct >= minRmsFloor + 8) {
                 zcr in 0.005f..0.68f
             } else {
@@ -281,18 +376,23 @@ class VoskWakeWordEngine private constructor(
             }
         }
 
-        internal fun evaluateWakeCandidate(cleanHeard: String, sensitivity: Float): WakeEvaluation {
+        internal fun evaluateWakeCandidate(
+            cleanHeard: String,
+            sensitivity: Float,
+            strict: Set<String> = DEFAULT_VINI_STRICT,
+            relaxed: Set<String> = DEFAULT_VINI_RELAXED
+        ): WakeEvaluation {
             if (cleanHeard.isBlank()) return WakeEvaluation(WakeTier.NONE)
             val norm = cleanHeard.trim().lowercase()
 
-            for (phrase in strictWakeMatches) {
+            for (phrase in strict) {
                 val remainder = matchWordBoundaryRemainder(norm, phrase)
                 if (remainder != null) {
                     return WakeEvaluation(WakeTier.STRONG, remainder)
                 }
             }
-            if (sensitivity >= 0.6f) {
-                for (phrase in relaxedWakeMatches) {
+            if (sensitivity >= 0.6f && relaxed.isNotEmpty()) {
+                for (phrase in relaxed) {
                     val remainder = matchWordBoundaryRemainder(norm, phrase)
                     if (remainder != null) {
                         return WakeEvaluation(WakeTier.SOFT, remainder)
@@ -301,6 +401,14 @@ class VoskWakeWordEngine private constructor(
             }
             return WakeEvaluation(WakeTier.NONE)
         }
+
+        internal fun evaluateWakeCandidate(cleanHeard: String, sensitivity: Float, wakePhrase: String): WakeEvaluation =
+            evaluateWakeCandidate(
+                cleanHeard = cleanHeard,
+                sensitivity = sensitivity,
+                strict = buildStrictVariants(wakePhrase),
+                relaxed = buildRelaxedVariants(wakePhrase)
+            )
 
         private fun matchWordBoundaryRemainder(text: String, phrase: String): String? {
             if (text == phrase) return ""
@@ -314,21 +422,42 @@ class VoskWakeWordEngine private constructor(
         internal fun matchesWakePhrase(cleanHeard: String, sensitivity: Float): Boolean =
             evaluateWakeCandidate(cleanHeard, sensitivity).tier != WakeTier.NONE
 
-        // Phonetic grammar strictly for "Vini" inside Vosk en-IN vocabulary
-        private val GRAMMAR_PHRASES = listOf(
-            "vini",
-            "vinny",
-            "vinnie",
-            "veeni",
-            "wini",
-            "winnie",
-            "veeny",
-            "veni",
-            "bini",
-            "binny",
-            "we knee",
-            "[unk]"
-        )
+        enum class VocabStatus { READY, MISSING_WORDS, MODEL_NOT_READY }
+
+        data class VocabCheck(val status: VocabStatus, val missingWords: List<String> = emptyList())
+
+        fun checkWakeWordVocabulary(context: Context, rawPhrase: String): VocabCheck {
+            val targetDir = File(context.filesDir, LOCAL_MODEL_DIR)
+            if (!isModelValid(targetDir)) return VocabCheck(VocabStatus.MODEL_NOT_READY)
+            val norm = normalizePhrase(rawPhrase)
+            if (norm.isBlank()) return VocabCheck(VocabStatus.MISSING_WORDS, listOf(rawPhrase))
+            if (norm in DEFAULT_VINI_STRICT) return VocabCheck(VocabStatus.READY)
+
+            val wordsFile = listOf(
+                File(targetDir, "graph/words.txt"),
+                File(targetDir, "words.txt")
+            ).firstOrNull { it.isFile } ?: return VocabCheck(VocabStatus.READY)
+
+            val wanted = norm.split(" ").filter { it.isNotBlank() }.toSet()
+            val found = mutableSetOf<String>()
+            runCatching {
+                wordsFile.useLines { seq ->
+                    for (line in seq) {
+                        val token = line.substringBefore(' ').trim().lowercase()
+                        if (token in wanted) {
+                            found.add(token)
+                            if (found.size == wanted.size) break
+                        }
+                    }
+                }
+            }
+            val missing = wanted.filter { it !in found }
+            return if (missing.isEmpty()) {
+                VocabCheck(VocabStatus.READY)
+            } else {
+                VocabCheck(VocabStatus.MISSING_WORDS, missing)
+            }
+        }
 
         fun inspectModelStatus(context: Context): String {
             val targetDir = File(context.filesDir, LOCAL_MODEL_DIR)
@@ -368,22 +497,27 @@ class VoskWakeWordEngine private constructor(
 
         fun loadOrCreate(
             context: Context,
+            wakePhrase: String = "Vini",
             onProgress: (String) -> Unit
         ): Result<VoskWakeWordEngine> {
             return runCatching {
                 val targetDir = ensureModelReady(context, forceRedownload = false, onProgress = onProgress)
                     .getOrThrow()
 
-                onProgress("Starting offline wake engine (Vini)...")
+                val normPhrase = normalizePhrase(wakePhrase).ifBlank { "vini" }
+                onProgress("Starting offline wake engine ($wakePhrase)...")
                 val model = Model(targetDir.absolutePath)
-                val grammar = JSONArray(GRAMMAR_PHRASES).toString()
+                val grammar = buildGrammarJson(buildStrictVariants(normPhrase), buildRelaxedVariants(normPhrase))
                 val recognizer = runCatching {
                     Recognizer(model, SAMPLE_RATE, grammar)
                 }.getOrElse {
                     // Fallback to open vocabulary if device/model rejects constrained grammar
                     Recognizer(model, SAMPLE_RATE)
                 }
-                VoskWakeWordEngine(model, recognizer)
+                val cmdRecognizer = runCatching {
+                    Recognizer(model, SAMPLE_RATE)
+                }.getOrNull()
+                VoskWakeWordEngine(model, recognizer, cmdRecognizer, normPhrase)
             }
         }
 

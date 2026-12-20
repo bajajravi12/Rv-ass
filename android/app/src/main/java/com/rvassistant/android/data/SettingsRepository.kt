@@ -38,15 +38,19 @@ class SettingsRepository(private val context: Context) {
         val ALLOW_SCREEN_READ = booleanPreferencesKey("allow_screen_read")
         val ALLOW_ACCESSIBILITY = booleanPreferencesKey("allow_accessibility")
         val CONFIRM_MESSAGES = booleanPreferencesKey("confirm_messages_v2")
+        val WAKE_VINI_MIGRATED = booleanPreferencesKey("wake_vini_migrated_v1")
     }
 
     private fun readSettings(prefs: Preferences): AssistantSettings {
         val storedPhrase = prefs[Keys.WAKE_PHRASE]?.trim().orEmpty()
+        val alreadyMigrated = prefs[Keys.WAKE_VINI_MIGRATED] == true
         val resolvedPhrase = if (
             storedPhrase.isEmpty() ||
-            storedPhrase.equals("Hello RV", ignoreCase = true) ||
-            storedPhrase.equals("Only Rv", ignoreCase = true) ||
-            storedPhrase.equals("Rv", ignoreCase = true)
+            (!alreadyMigrated && (
+                storedPhrase.equals("Hello RV", ignoreCase = true) ||
+                    storedPhrase.equals("Only Rv", ignoreCase = true) ||
+                    storedPhrase.equals("Rv", ignoreCase = true)
+                ))
         ) {
             AarviPersona.DEFAULT_WAKE_PHRASE
         } else {
@@ -88,6 +92,7 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.LANGUAGE] = next.language.code
             prefs[Keys.SPEECH_RATE] = next.speechRate.coerceIn(0.7f, 1.5f)
             prefs[Keys.WAKE_PHRASE] = next.wakeWordPhrase.trim().ifBlank { AarviPersona.DEFAULT_WAKE_PHRASE }
+            prefs[Keys.WAKE_VINI_MIGRATED] = true
             prefs[Keys.WAKE_SENSITIVITY] = next.wakeWordSensitivity.coerceIn(0.4f, 0.95f)
             prefs[Keys.WAKE_ENABLED] = next.wakeWordEnabled
             prefs[Keys.AUTO_SPEAK] = next.autoSpeak

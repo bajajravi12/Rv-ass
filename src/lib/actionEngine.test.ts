@@ -137,6 +137,11 @@ test('matchWakeWord detects strict Vini wake word in English and Devanagari', ()
 
   const miss = matchWakeWord('What is the weather today', 'vini', 0.5);
   assert.equal(miss.matched, false);
+
+  const customHit = matchWakeWord('Jarvis open YouTube', 'Jarvis', 0.7);
+  assert.equal(customHit.matched, true);
+  assert.equal(customHit.remainder, 'open youtube');
+  assert.equal(matchWakeWord('Vini open YouTube', 'Jarvis', 0.7).matched, false);
 });
 
 test('buildSafe search URLs encode parameters cleanly', () => {

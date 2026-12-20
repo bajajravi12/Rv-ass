@@ -75,7 +75,7 @@ class RvViewModel(application: Application) : AndroidViewModel(application) {
             ConversationEntry(
                 id = "welcome-1",
                 role = "assistant",
-                text = "Haan Boss! Main AARVI hoon. \"Rv\" bolo ya mic tap karke Hindi, Hinglish ya English mein command do.",
+                text = "Haan Boss! Main AARVI hoon. \"Vini\" bolo ya mic tap karke Hindi, Hinglish ya English mein command do.",
                 timestamp = nowLabel()
             )
         )
@@ -117,6 +117,9 @@ class RvViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _downloadingModel = MutableStateFlow(false)
     val downloadingModel: StateFlow<Boolean> = _downloadingModel
+
+    private val _wakeWordFeedback = MutableStateFlow<String?>(null)
+    val wakeWordFeedback: StateFlow<String?> = _wakeWordFeedback
 
     private val _permRefreshTick = MutableStateFlow(0)
 
@@ -249,6 +252,7 @@ class RvViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun startWakeWordServiceInternal() {
+        RvWakeWordService.wakePhrase = settings.value.wakeWordPhrase
         val startIntent = Intent(appContext, RvWakeWordService::class.java)
         runCatching { ContextCompat.startForegroundService(appContext, startIntent) }
         updateSettings { it.copy(wakeWordEnabled = true) }
@@ -335,7 +339,28 @@ class RvViewModel(application: Application) : AndroidViewModel(application) {
                 // Try instant offline local command router first (works with ZERO API key & ZERO 429/503!)
                 val localMatch = RvLocalCommandRouter.match(text)
                 if (localMatch != null) {
-                    val outcome = actionExecutor.execute(localMatch.toolCall, activeSettings, "")
+                    if (localMatch.localAction == "unlock_phone") {
+                        val locked = RvActionExecutor.isDeviceLocked(appContext)
+                        if (locked) {
+                            appContext.startActivity(
+                                Intent(appContext, com.rvassistant.android.MainActivity::class.java).apply {
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                                    putExtra(com.rvassistant.android.MainActivity.EXTRA_REQUEST_DISMISS_KEYGUARD, true)
+                                }
+                            )
+                        }
+                        val msg = if (locked) localMatch.reply else "Boss, phone already unlocked hai."
+                        appendMessage(role = "assistant", text = msg)
+                        if (activeSettings.autoSpeak) voiceController.speak(msg)
+                        return@launch
+                    }
+                    val toolCall = localMatch.toolCall
+                    if (toolCall == null) {
+                        appendMessage(role = "assistant", text = localMatch.reply)
+                        if (activeSettings.autoSpeak) voiceController.speak(localMatch.reply)
+                        return@launch
+                    }
+                    val outcome = actionExecutor.execute(toolCall, activeSettings, "")
                     val reply = outcome.speechText.ifBlank { localMatch.reply }
                     if (outcome.requiresConfirmation != null) {
                         _pendingConfirmation.value = outcome.requiresConfirmation
@@ -345,8 +370,8 @@ class RvViewModel(application: Application) : AndroidViewModel(application) {
                         text = reply,
                         actions = listOf(
                             ActionRecord(
-                                id = localMatch.toolCall.id,
-                                name = localMatch.toolCall.name,
+                                id = toolCall.id,
+                                name = toolCall.name,
                                 status = outcome.status,
                                 summary = outcome.summary,
                                 externalUrl = outcome.externalUrl,
@@ -364,17 +389,28 @@ class RvViewModel(application: Application) : AndroidViewModel(application) {
                 }
 
                 // Respect Offline Only mode and live connectivity before calling Gemini
+                val isOnlineQuestion = RvLocalCommandRouter.isLikelyOnlineQuestion(text)
                 if (activeSettings.operatingMode == OperatingMode.OFFLINE_ONLY) {
-                    appendMessage(role = "assistant", text = AarviPersona.OFFLINE_ONLY_REPLY)
+                    val msg = if (isOnlineQuestion) {
+                        AarviPersona.OFFLINE_ONLY_REPLY
+                    } else {
+                        "Boss, ye command samajh nahi aaya — koi bhi app kholne, tap, type, call, SMS, torch, alarm, timer ya settings bolo."
+                    }
+                    appendMessage(role = "assistant", text = msg)
                     if (activeSettings.autoSpeak) {
-                        voiceController.speak(AarviPersona.OFFLINE_ONLY_REPLY)
+                        voiceController.speak(msg)
                     }
                     return@launch
                 }
                 if (!RvActionExecutor.isOnline(appContext)) {
-                    appendMessage(role = "assistant", text = AarviPersona.OFFLINE_REPLY, isError = true)
+                    val msg = if (isOnlineQuestion) {
+                        AarviPersona.OFFLINE_REPLY
+                    } else {
+                        "Boss, ye command samajh nahi aaya — koi bhi app kholne, tap, type, call, SMS, torch, alarm, timer ya settings bolo."
+                    }
+                    appendMessage(role = "assistant", text = msg, isError = isOnlineQuestion)
                     if (activeSettings.autoSpeak) {
-                        voiceController.speak(AarviPersona.OFFLINE_REPLY)
+                        voiceController.speak(msg)
                     }
                     return@launch
                 }
@@ -607,6 +643,36 @@ class RvViewModel(application: Application) : AndroidViewModel(application) {
                 refreshPermissions()
             } finally {
                 _downloadingModel.value = false
+            }
+        }
+    }
+
+    fun saveWakeWordPhrase(rawPhrase: String) {
+        val clean = rawPhrase.trim().ifBlank { AarviPersona.DEFAULT_WAKE_PHRASE }
+        viewModelScope.launch {
+            settingsRepo.update { it.copy(wakeWordPhrase = clean) }
+            RvWakeWordService.wakePhrase = clean
+            if (RvWakeWordService.isRunning.value) {
+                val intent = Intent(appContext, RvWakeWordService::class.java).apply {
+                    action = RvWakeWordService.ACTION_UPDATE_WAKE_PHRASE
+                    putExtra(RvWakeWordService.EXTRA_WAKE_PHRASE, clean)
+                }
+                runCatching { appContext.startService(intent) }
+            }
+            val vocab = withContext(Dispatchers.IO) {
+                VoskWakeWordEngine.checkWakeWordVocabulary(appContext, clean)
+            }
+            _wakeWordFeedback.value = when (vocab.status) {
+                VoskWakeWordEngine.VocabStatus.READY ->
+                    if (RvWakeWordService.isRunning.value) {
+                        "Active! Say \"$clean\" to wake AARVI."
+                    } else {
+                        "Saved \"$clean\". Start wake word listening to activate."
+                    }
+                VoskWakeWordEngine.VocabStatus.MISSING_WORDS ->
+                    "Saved \"$clean\", but ${vocab.missingWords.joinToString(", ")} is NOT in the offline en-IN dictionary — try a common word like Jarvis, Buddy, Computer, Vini, or Hello."
+                VoskWakeWordEngine.VocabStatus.MODEL_NOT_READY ->
+                    "Saved \"$clean\". Download/start the offline model to test & activate it."
             }
         }
     }

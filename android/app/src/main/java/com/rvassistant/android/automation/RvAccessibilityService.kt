@@ -185,10 +185,22 @@ class RvAccessibilityService : AccessibilityService() {
                 )
             }
         }
+
+        // Fallback: scan contentDescription / hint / text case-insensitively (icons like Send, Search, Menu)
+        val fuzzyNode = findClickableByFuzzyLabel(root, cleaned.lowercase())
+        if (fuzzyNode != null && fuzzyNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+            return ActionOutcome(
+                ok = true,
+                status = ActionStatus.EXECUTED,
+                summary = "Tapped \"$cleaned\" on device screen.",
+                speechText = "$cleaned par tap kar diya."
+            )
+        }
         return ActionOutcome(
             ok = false,
             status = ActionStatus.FAILED,
-            summary = "Could not find a safe clickable element matching \"$cleaned\" on the current screen."
+            summary = "Could not find a safe clickable element matching \"$cleaned\" on the current screen.",
+            speechText = "Boss, screen par $cleaned button nahi mila."
         )
     }
 
@@ -219,6 +231,7 @@ class RvAccessibilityService : AccessibilityService() {
             return ActionOutcome(false, ActionStatus.BLOCKED, "Blocked typing into a password/OTP field.")
         }
 
+        runCatching { targetNode.performAction(AccessibilityNodeInfo.ACTION_FOCUS) }
         val args = Bundle().apply {
             putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
         }
@@ -314,6 +327,63 @@ class RvAccessibilityService : AccessibilityService() {
             summary = if (ok) "Opened Notification shade." else "Could not open Notifications.",
             speechText = if (ok) "Notification panel khol diya hai." else "Notification panel nahi khul paya."
         )
+    }
+
+    fun openRecents(): ActionOutcome {
+        val ok = performGlobalAction(GLOBAL_ACTION_RECENTS)
+        return ActionOutcome(
+            ok = ok,
+            status = if (ok) ActionStatus.EXECUTED else ActionStatus.FAILED,
+            summary = if (ok) "Opened Recent apps." else "Could not open Recent apps.",
+            speechText = if (ok) "Recent apps khol diye." else "Recent apps nahi khul paye."
+        )
+    }
+
+    fun takeScreenshot(): ActionOutcome {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val ok = performGlobalAction(GLOBAL_ACTION_TAKE_SCREENSHOT)
+            ActionOutcome(
+                ok = ok,
+                status = if (ok) ActionStatus.EXECUTED else ActionStatus.FAILED,
+                summary = if (ok) "Screenshot captured." else "Could not take screenshot.",
+                speechText = if (ok) "Ho gaya Boss, screenshot le liya." else "Screenshot nahi ho paya."
+            )
+        } else {
+            ActionOutcome(
+                ok = false,
+                status = ActionStatus.FAILED,
+                summary = "Screenshot via Accessibility requires Android 9 (API 28) or newer.",
+                speechText = "Boss, is Android version mein auto screenshot support nahi hai."
+            )
+        }
+    }
+
+    fun openPowerMenu(): ActionOutcome {
+        val ok = performGlobalAction(GLOBAL_ACTION_POWER_DIALOG)
+        return ActionOutcome(
+            ok = ok,
+            status = if (ok) ActionStatus.EXECUTED else ActionStatus.FAILED,
+            summary = if (ok) "Opened Power menu." else "Could not open Power menu.",
+            speechText = if (ok) "Power menu khol diya hai." else "Power menu nahi khul paya."
+        )
+    }
+
+    private fun findClickableByFuzzyLabel(node: AccessibilityNodeInfo?, queryLower: String): AccessibilityNodeInfo? {
+        if (node == null || !node.isVisibleToUser) return null
+        val text = node.text?.toString().orEmpty()
+        val desc = node.contentDescription?.toString().orEmpty()
+        val hint = node.hintText?.toString().orEmpty()
+        val combined = "$text $desc $hint".trim()
+        if (combined.isNotEmpty() && !RvSecurityPolicy.isSensitiveField(combined, node.isPassword, node.inputType)) {
+            if (combined.lowercase().contains(queryLower)) {
+                findClickableAncestor(node)?.let { return it }
+            }
+        }
+        for (i in 0 until node.childCount) {
+            val hit = findClickableByFuzzyLabel(node.getChild(i), queryLower)
+            if (hit != null) return hit
+        }
+        return null
     }
 
     private fun findClickableAncestor(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {

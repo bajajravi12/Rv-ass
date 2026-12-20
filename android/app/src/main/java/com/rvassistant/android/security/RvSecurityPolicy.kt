@@ -33,6 +33,7 @@ object RvSecurityPolicy {
 
     val ALLOWED_ACTIONS: Set<String> = setOf(
         "open_app",
+        "open_installed_app",
         "web_search",
         "youtube_search",
         "open_url",
@@ -63,36 +64,52 @@ object RvSecurityPolicy {
         "bluetooth",
         "volume",
         "quick_settings",
-        "notifications"
+        "notifications",
+        "recents",
+        "screenshot",
+        "power_menu"
     )
 
     val VALID_SETTINGS_PAGES: Set<String> = setOf(
         "main",
         "wifi",
         "bluetooth",
+        "hotspot",
+        "airplane",
         "display",
+        "dark_mode",
         "sound",
         "battery",
         "apps",
         "accessibility",
-        "date"
+        "date",
+        "location",
+        "storage",
+        "privacy",
+        "security",
+        "language",
+        "nfc",
+        "cast",
+        "sim",
+        "notifications",
+        "developer"
     )
 
     val APP_REGISTRY: List<AppEntry> = listOf(
-        AppEntry("chrome", "Chrome", "com.android.chrome", listOf("chrome", "browser", "google chrome", "web", "क्रोम", "ब्राउज़र")),
-        AppEntry("whatsapp", "WhatsApp", "com.whatsapp", listOf("whatsapp", "whats app", "wa", "व्हाट्सएप", "व्हाट्सऐप")),
-        AppEntry("youtube", "YouTube", "com.google.android.youtube", listOf("youtube", "you tube", "yt", "यूट्यूब")),
-        AppEntry("telegram", "Telegram", "org.telegram.messenger", listOf("telegram", "tg", "tele", "टेलीग्राम")),
-        AppEntry("instagram", "Instagram", "com.instagram.android", listOf("instagram", "insta", "ig", "इंस्टाग्राम")),
-        AppEntry("gmail", "Gmail", "com.google.android.gm", listOf("gmail", "email", "mail", "जीमेल", "ईमेल")),
-        AppEntry("spotify", "Spotify", "com.spotify.music", listOf("spotify", "music", "songs", "स्पॉटिफाई")),
+        AppEntry("chrome", "Chrome", "com.android.chrome", listOf("chrome", "browser", "google chrome", "web", "internet browser", "क्रोम", "ब्राउज़र")),
+        AppEntry("whatsapp", "WhatsApp", "com.whatsapp", listOf("whatsapp", "whats app", "what app", "watsapp", "what's app", "what's up", "wa", "व्हाट्सएप", "व्हाट्सऐप")),
+        AppEntry("youtube", "YouTube", "com.google.android.youtube", listOf("youtube", "you tube", "u tube", "yt", "यूट्यूब")),
+        AppEntry("telegram", "Telegram", "org.telegram.messenger", listOf("telegram", "tg", "tele", "tele gram", "टेलीग्राम")),
+        AppEntry("instagram", "Instagram", "com.instagram.android", listOf("instagram", "insta gram", "insta", "ig", "इंस्टाग्राम")),
+        AppEntry("gmail", "Gmail", "com.google.android.gm", listOf("gmail", "g mail", "email", "mail", "जीमेल", "ईमेल")),
+        AppEntry("spotify", "Spotify", "com.spotify.music", listOf("spotify", "music", "music player", "songs", "स्पॉटिफाई")),
         AppEntry("playstore", "Play Store", "com.android.vending", listOf("play store", "playstore", "google play", "store", "प्ले स्टोर")),
         AppEntry("files", "Files", "com.google.android.apps.nbu.files", listOf("files", "file manager", "my files", "downloads", "फाइल्स")),
-        AppEntry("phone", "Phone", "com.google.android.dialer", listOf("phone", "dialer", "call", "calls", "फोन")),
+        AppEntry("phone", "Phone", "com.google.android.dialer", listOf("phone", "dialer", "call", "calls", "call log", "फोन")),
         AppEntry("settings", "Settings", "com.android.settings", listOf("settings", "setting", "preferences", "सेटिंग", "सेटिंग्स")),
-        AppEntry("gallery", "Gallery", "com.google.android.apps.photos", listOf("gallery", "photos", "pictures", "album", "गैलरी", "फोटो")),
+        AppEntry("gallery", "Gallery", "com.google.android.apps.photos", listOf("gallery", "photos", "photo", "pictures", "album", "गैलरी", "फोटो")),
         AppEntry("camera", "Camera", "com.android.camera2", listOf("camera", "cam", "कैमरा")),
-        AppEntry("maps", "Maps", "com.google.android.apps.maps", listOf("maps", "google maps", "navigation", "मैप्स", "नक्शा")),
+        AppEntry("maps", "Maps", "com.google.android.apps.maps", listOf("maps", "map", "google maps", "google map", "navigation", "मैप्स", "नक्शा")),
         AppEntry("calculator", "Calculator", "com.google.android.calculator", listOf("calculator", "calc", "कैलकुलेटर")),
         AppEntry("clock", "Clock", "com.google.android.deskclock", listOf("clock", "alarm", "timer", "घड़ी", "अलार्म"))
     )
@@ -198,6 +215,20 @@ object RvSecurityPolicy {
                         valid = false,
                         action = name,
                         reason = "Unsupported app \"${appArg.orEmpty()}\". Allowed: $allowed."
+                    )
+                } else {
+                    ValidationOutcome(valid = true, action = name)
+                }
+            }
+
+            "open_installed_app" -> {
+                val appArg = (args["app"] ?: args["app_name"])?.toString()?.trim().orEmpty()
+                val safeLabel = Regex("^[a-zA-Z0-9\\u0900-\\u097F &.'+-]{2,40}$").matches(appArg)
+                if (!safeLabel) {
+                    ValidationOutcome(
+                        valid = false,
+                        action = name,
+                        reason = "Invalid app name \"$appArg\"."
                     )
                 } else {
                     ValidationOutcome(valid = true, action = name)
@@ -323,7 +354,7 @@ object RvSecurityPolicy {
                         action = name,
                         reason = "Unsupported system panel \"$panel\". Allowed: $allowed."
                     )
-                } else if ((panel == "quick_settings" || panel == "notifications") && !accessibilityAllowed) {
+                } else if ((panel == "quick_settings" || panel == "notifications" || panel == "recents" || panel == "screenshot" || panel == "power_menu") && !accessibilityAllowed) {
                     ValidationOutcome(
                         valid = false,
                         action = name,
@@ -412,8 +443,8 @@ object RvSecurityPolicy {
 
             "adjust_volume" -> {
                 val action = args["action"]?.toString()?.lowercase()?.trim().orEmpty().ifBlank { "panel" }
-                if (action !in setOf("up", "down", "mute", "unmute", "max", "panel")) {
-                    ValidationOutcome(valid = false, action = name, reason = "Volume action must be up, down, mute, unmute, max, or panel.")
+                if (action !in setOf("up", "down", "mute", "unmute", "vibrate", "max", "panel")) {
+                    ValidationOutcome(valid = false, action = name, reason = "Volume action must be up, down, mute, unmute, vibrate, max, or panel.")
                 } else {
                     ValidationOutcome(valid = true, action = name)
                 }
@@ -458,23 +489,13 @@ object RvSecurityPolicy {
             return WakeWordMatch(false, "", 0f)
         }
 
-        val variants = linkedSetOf(
-            normPhrase,
-            "vini",
-            "vinny",
-            "vinnie",
-            "veeni",
-            "wini",
-            "winnie",
-            "विनी",
-            "वीनी"
-        )
-        if (sensitivity >= 0.72f) {
-            variants.add("veeny")
-            variants.add("veni")
-            variants.add("bini")
-            variants.add("binny")
-            variants.add("we knee")
+        val isDefaultVini = normPhrase in setOf("vini", "vinny", "vinnie", "veeni", "wini", "winnie", "विनी", "वीनी")
+        val variants = linkedSetOf(normPhrase)
+        if (isDefaultVini) {
+            variants.addAll(listOf("vini", "vinny", "vinnie", "veeni", "wini", "winnie", "विनी", "वीनी"))
+            if (sensitivity >= 0.72f) {
+                variants.addAll(listOf("veeny", "veni", "bini", "binny", "we knee"))
+            }
         }
 
         for (variant in variants) {

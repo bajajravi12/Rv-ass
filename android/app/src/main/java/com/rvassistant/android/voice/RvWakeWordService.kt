@@ -17,6 +17,7 @@ import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.media.SoundPool
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -56,6 +57,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import java.io.File
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.sqrt
@@ -90,8 +92,10 @@ class RvWakeWordService : Service(), TextToSpeech.OnInitListener {
         const val ACTION_PAUSE = "com.rvassistant.android.ACTION_PAUSE_WAKE_WORD"
         const val ACTION_RESUME = "com.rvassistant.android.ACTION_RESUME_WAKE_WORD"
         const val ACTION_SUMMON_POPUP = "com.rvassistant.android.ACTION_SUMMON_POPUP"
+        const val ACTION_UPDATE_WAKE_PHRASE = "com.rvassistant.android.ACTION_UPDATE_WAKE_PHRASE"
         const val ACTION_WAKE_TRIGGERED = "com.rvassistant.android.WAKE_TRIGGERED"
         const val EXTRA_WAKE_REMAINDER = "extra_wake_remainder"
+        const val EXTRA_WAKE_PHRASE = "extra_wake_phrase"
 
         private const val SAMPLE_RATE = 16000
         private const val FRAME_SIZE = 320 // 20ms Stage-1 low-latency frame @ 16kHz
@@ -147,6 +151,17 @@ class RvWakeWordService : Service(), TextToSpeech.OnInitListener {
     private var focusRequest: AudioFocusRequest? = null
     private var commandWakeLock: PowerManager.WakeLock? = null
     private var screenWakeLock: PowerManager.WakeLock? = null
+    private var cuePool: SoundPool? = null
+    private var wakeCueId: Int = 0
+    private var wakeCueReady: Boolean = false
+    private var followUpCueId: Int = 0
+    private var followUpCueReady: Boolean = false
+    private var followUpDepth: Int = 0
+    private val commandWatchdog = Runnable {
+        if (handlingCommand.get()) {
+            cancelActiveCommandAndResume()
+        }
+    }
 
     private lateinit var settingsRepo: SettingsRepository
     private lateinit var keyStore: SecureKeyStore
@@ -185,6 +200,7 @@ class RvWakeWordService : Service(), TextToSpeech.OnInitListener {
         audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
         _modelStatus.value = VoskWakeWordEngine.inspectModelStatus(applicationContext)
         tts = TextToSpeech(applicationContext, this)
+        initCuePool()
         overlay = RvAssistantOverlay(
             context = applicationContext,
             onOpenApp = { openMainActivity() },
@@ -197,8 +213,105 @@ class RvWakeWordService : Service(), TextToSpeech.OnInitListener {
     override fun onInit(status: Int) {
         if (status == TextToSpeech.SUCCESS) {
             ttsReady = true
+            tts?.setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build()
+            )
             tts?.language = Locale.forLanguageTag("en-IN")
+            // Warm up TTS engine & pre-synthesize instant wake/follow-up cues (<15ms playback)
+            runCatching { tts?.playSilentUtterance(1L, TextToSpeech.QUEUE_ADD, "aarvi_warmup") }
+            preSynthesizeVoiceCues()
         }
+    }
+
+    private fun initCuePool() {
+        val attrs = AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_ASSISTANT)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+            .build()
+        cuePool = SoundPool.Builder()
+            .setMaxStreams(2)
+            .setAudioAttributes(attrs)
+            .build().apply {
+                setOnLoadCompleteListener { _, sampleId, loadStatus ->
+                    if (loadStatus == 0) {
+                        if (sampleId == wakeCueId) wakeCueReady = true
+                        if (sampleId == followUpCueId) followUpCueReady = true
+                    }
+                }
+            }
+    }
+
+    private fun preSynthesizeVoiceCues() {
+        val engine = tts ?: return
+        val wakeFile = File(cacheDir, "aarvi_wake_haan_boss.wav")
+        val followFile = File(cacheDir, "aarvi_followup_kya.wav")
+        val loadedWake = AtomicBoolean(false)
+        val loadedFollow = AtomicBoolean(false)
+
+        fun tryLoadCue(file: File, isWake: Boolean) {
+            mainHandler.post {
+                val guard = if (isWake) loadedWake else loadedFollow
+                if (!guard.compareAndSet(false, true)) return@post
+                runCatching {
+                    if (file.isFile && file.length() > 512L) {
+                        val id = cuePool?.load(file.absolutePath, 1) ?: 0
+                        if (isWake) wakeCueId = id else followUpCueId = id
+                    }
+                }
+            }
+        }
+
+        engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+            override fun onStart(utteranceId: String?) {}
+            override fun onDone(utteranceId: String?) {
+                when (utteranceId) {
+                    "aarvi_cue_wake" -> tryLoadCue(wakeFile, isWake = true)
+                    "aarvi_cue_followup" -> tryLoadCue(followFile, isWake = false)
+                }
+            }
+            @Deprecated("Deprecated in Java")
+            override fun onError(utteranceId: String?) {}
+        })
+
+        serviceScope.launch(Dispatchers.IO) {
+            runCatching {
+                engine.synthesizeToFile(AarviPersona.WAKE_REPLY, null, wakeFile, "aarvi_cue_wake")
+                engine.synthesizeToFile("Kya karna hai?", null, followFile, "aarvi_cue_followup")
+            }
+            // Fallback in case an OEM TTS engine skips onDone for synthesizeToFile
+            mainHandler.postDelayed({
+                tryLoadCue(wakeFile, isWake = true)
+                tryLoadCue(followFile, isWake = false)
+            }, 2200L)
+        }
+    }
+
+    private fun playFastWakeCue(): Boolean {
+        if (wakeCueReady && wakeCueId != 0) {
+            val streamId = cuePool?.play(wakeCueId, 1f, 1f, 1, 0, 1f) ?: 0
+            if (streamId != 0) return true
+        }
+        return false
+    }
+
+    private fun playFastFollowUpCue(): Boolean {
+        if (followUpCueReady && followUpCueId != 0) {
+            val streamId = cuePool?.play(followUpCueId, 1f, 1f, 1, 0, 1f) ?: 0
+            if (streamId != 0) return true
+        }
+        return false
+    }
+
+    private fun armCommandWatchdog(timeoutMs: Long = 14_000L) {
+        mainHandler.removeCallbacks(commandWatchdog)
+        mainHandler.postDelayed(commandWatchdog, timeoutMs)
+    }
+
+    private fun clearCommandWatchdog() {
+        mainHandler.removeCallbacks(commandWatchdog)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -220,6 +333,27 @@ class RvWakeWordService : Service(), TextToSpeech.OnInitListener {
                 audioFocusLost.set(false)
                 if (running.get() && !handlingCommand.get()) {
                     ensureEngineAndStartAudioLoop()
+                }
+                return START_STICKY
+            }
+            ACTION_UPDATE_WAKE_PHRASE -> {
+                val nextPhrase = intent.getStringExtra(EXTRA_WAKE_PHRASE)?.trim().orEmpty()
+                    .ifBlank { AarviPersona.DEFAULT_WAKE_PHRASE }
+                wakePhrase = nextPhrase
+                val eng = activeEngine
+                if (eng is VoskWakeWordEngine) {
+                    serviceScope.launch(Dispatchers.IO) {
+                        val vocab = eng.updateWakePhrase(nextPhrase, applicationContext)
+                        val msg = when (vocab.status) {
+                            VoskWakeWordEngine.VocabStatus.MISSING_WORDS ->
+                                "\"$nextPhrase\" has word(s) missing offline: ${vocab.missingWords.joinToString(", ")}"
+                            else -> "Low-power \"$nextPhrase\" ready"
+                        }
+                        _engineStatus.value = msg
+                        updateForegroundNotification(msg)
+                    }
+                } else {
+                    _engineStatus.value = "Wake phrase set to \"$nextPhrase\""
                 }
                 return START_STICKY
             }
@@ -251,13 +385,13 @@ class RvWakeWordService : Service(), TextToSpeech.OnInitListener {
         ) == PackageManager.PERMISSION_GRANTED
         if (!micGranted) {
             _assistantState.value = AssistantState.ERROR
-            _engineStatus.value = "Microphone permission required for \"Vini\""
+            _engineStatus.value = "Microphone permission required for \"$wakePhrase\""
             stopSelf()
             return START_NOT_STICKY
         }
 
         ensureChannels()
-        val initialStatus = "Starting low-power \"Vini\"..."
+        val initialStatus = "Starting low-power \"$wakePhrase\"..."
         _engineStatus.value = initialStatus
         _assistantState.value = AssistantState.STANDBY
         startForegroundSafely(buildForegroundNotification(initialStatus))
@@ -336,8 +470,12 @@ class RvWakeWordService : Service(), TextToSpeech.OnInitListener {
 
         if (!loadingEngine.compareAndSet(false, true)) return
         serviceScope.launch {
+            val savedPhrase = runCatching { settingsRepo.settingsFlow.first().wakeWordPhrase }
+                .getOrDefault(wakePhrase)
+                .ifBlank { AarviPersona.DEFAULT_WAKE_PHRASE }
+            wakePhrase = savedPhrase
             val loaded = withContext(Dispatchers.IO) {
-                VoskWakeWordEngine.loadOrCreate(applicationContext) { progress ->
+                VoskWakeWordEngine.loadOrCreate(applicationContext, savedPhrase) { progress ->
                     _modelStatus.value = progress
                     _engineStatus.value = progress
                     updateForegroundNotification(progress)
@@ -354,14 +492,14 @@ class RvWakeWordService : Service(), TextToSpeech.OnInitListener {
                 voskEngine.sensitivity = wakeSensitivity
                 voskEngine.onDebugHearing = { _, heard ->
                     if (running.get() && !paused.get() && !handlingCommand.get() && heard.isNotBlank()) {
-                        _engineStatus.value = "Standby · \"Vini\" ready (heard: \"$heard\")"
+                        _engineStatus.value = "Standby · \"$wakePhrase\" ready (heard: \"$heard\")"
                     }
                 }
                 activeEngine = voskEngine
                 ownedEngine = true
                 _modelStatus.value = VoskWakeWordEngine.inspectModelStatus(applicationContext)
                 _assistantState.value = AssistantState.STANDBY
-                val msg = "Low-power \"Vini\" ready"
+                val msg = "Low-power \"$wakePhrase\" ready"
                 _engineStatus.value = msg
                 updateForegroundNotification(msg)
                 if (!paused.get() && !audioFocusLost.get() && !handlingCommand.get()) {
@@ -421,7 +559,7 @@ class RvWakeWordService : Service(), TextToSpeech.OnInitListener {
         }
 
         _assistantState.value = AssistantState.STANDBY
-        val readyMsg = "Low-power \"Vini\" ready"
+        val readyMsg = "Low-power \"$wakePhrase\" ready"
         _engineStatus.value = readyMsg
         updateForegroundNotification(readyMsg)
 
@@ -458,7 +596,7 @@ class RvWakeWordService : Service(), TextToSpeech.OnInitListener {
         }
     }
 
-    private fun stopOfflineAudioLoop() {
+    private fun stopOfflineAudioLoop(waitBriefly: Boolean = false) {
         val currentThread = worker
         worker = null
         currentThread?.interrupt()
@@ -471,18 +609,18 @@ class RvWakeWordService : Service(), TextToSpeech.OnInitListener {
             runCatching { rec.stop() }
             runCatching { rec.release() }
         }
-        // Brief wait so hardware mic handle releases cleanly before SpeechRecognizer starts
-        if (currentThread != null && currentThread !== Thread.currentThread()) {
-            runCatching { currentThread.join(100L) }
+        if (waitBriefly && currentThread != null && currentThread !== Thread.currentThread()) {
+            runCatching { currentThread.join(120L) }
         }
     }
 
     private fun onWakePhraseDetected(initialRemainder: String = "") {
         if (!handlingCommand.compareAndSet(false, true)) return
+        followUpDepth = 0
+        armCommandWatchdog(14_000L)
         _assistantState.value = AssistantState.WAKE_DETECTED
-        // Instant haptic pulse + zero-delay mic release before command capture
+        // Instant haptic pulse + zero-lag visual edge border FIRST
         pulseWakeHaptic()
-        stopOfflineAudioLoop()
         requestCommandAudioFocus()
 
         sendBroadcast(
@@ -497,30 +635,52 @@ class RvWakeWordService : Service(), TextToSpeech.OnInitListener {
         val ov = overlay
         val usingOverlay = !isLocked && ov?.canShow() == true
         if (isLocked) {
-            showHeadsUpPopupNotification("Bolo...", useFullScreenIntent = true)
-            openMainActivity()
+            showHeadsUpPopupNotification(AarviPersona.WAKE_REPLY, useFullScreenIntent = true)
+            openMainActivity(requestDismissKeyguard = false)
         } else if (usingOverlay) {
             ov?.show(
                 title = "Vini",
-                message = if (initialRemainder.length >= 3) initialRemainder else "Bolo...",
+                message = if (initialRemainder.length >= 3) initialRemainder else AarviPersona.WAKE_REPLY,
                 isActiveListening = true
             )
         } else {
-            showHeadsUpPopupNotification("Bolo...", useFullScreenIntent = false)
+            showHeadsUpPopupNotification(AarviPersona.WAKE_REPLY, useFullScreenIntent = false)
         }
 
-        // One-shot command support: "Vini YouTube kholo" skips waiting for a second listen cycle
-        if (initialRemainder.length >= 3) {
-            executeBackgroundCommand(initialRemainder, usingOverlay)
-            return
-        }
-
-        // Open command mic IMMEDIATELY (zero blocking TTS wait — matches Siri/Hey Google speed)
-        serviceScope.launch {
+        // Release AudioRecord off the UI animation thread before command capture
+        serviceScope.launch(Dispatchers.IO) {
+            stopOfflineAudioLoop(waitBriefly = true)
             val settings = settingsRepo.settingsFlow.first()
             val online = RvActionExecutor.isOnline(applicationContext)
             val useOfflineCmd = settings.operatingMode == OperatingMode.OFFLINE_ONLY || !online
-            startCommandCapture(settings.language.speechLocale, usingOverlay, useOfflineCmd)
+
+            mainHandler.post {
+                if (!running.get() || !handlingCommand.get()) return@post
+                // One-shot command support: "Vini YouTube kholo" executes immediately without asking again
+                if (initialRemainder.length >= 3) {
+                    executeBackgroundCommand(initialRemainder, usingOverlay)
+                    return@post
+                }
+
+                // Instant cached "Haan Boss!" playback (<15ms) while immediately starting listener
+                if (settings.autoSpeak) {
+                    val playedFast = playFastWakeCue()
+                    if (!playedFast && ttsReady) {
+                        speakAndThen(AarviPersona.WAKE_REPLY, settings.language.speechLocale, settings.speechRate, 1300L) {
+                            mainHandler.post {
+                                startCommandCapture(settings.language.speechLocale, usingOverlay, useOfflineCmd)
+                            }
+                        }
+                        return@post
+                    }
+                    // Tiny 260ms beat so "Haan Boss!" clears the mic without feeling sluggish
+                    mainHandler.postDelayed({
+                        startCommandCapture(settings.language.speechLocale, usingOverlay, useOfflineCmd)
+                    }, 260L)
+                } else {
+                    startCommandCapture(settings.language.speechLocale, usingOverlay, useOfflineCmd)
+                }
+            }
         }
     }
 
@@ -553,111 +713,124 @@ class RvWakeWordService : Service(), TextToSpeech.OnInitListener {
     @SuppressLint("MissingPermission")
     private fun listenForOfflineCommandWithVosk(usingOverlay: Boolean) {
         val vosk = activeEngine as? VoskWakeWordEngine
-        val cmdRec = vosk?.createOfflineCommandRecognizer()
-        if (cmdRec == null) {
-            finishPopupTurn(AarviPersona.UNCLEAR_REPLY, usingOverlay, 2400L)
+        if (vosk == null) {
+            finishPopupTurn(AarviPersona.UNCLEAR_REPLY, usingOverlay, 1600L)
             return
         }
 
+        armCommandWatchdog(14_000L)
         if (usingOverlay) {
-            overlay?.show("${AarviPersona.NAME} · Offline Listening", AarviPersona.WAITING_REPLY, isActiveListening = true)
-        }
-
-        val minBuf = AudioRecord.getMinBufferSize(
-            SAMPLE_RATE,
-            AudioFormat.CHANNEL_IN_MONO,
-            AudioFormat.ENCODING_PCM_16BIT
-        ).coerceAtLeast(FRAME_SIZE * 4)
-
-        val audioRecord = runCatching {
-            AudioRecord(
-                MediaRecorder.AudioSource.VOICE_RECOGNITION,
-                SAMPLE_RATE,
-                AudioFormat.CHANNEL_IN_MONO,
-                AudioFormat.ENCODING_PCM_16BIT,
-                minBuf
-            )
-        }.getOrNull()
-
-        if (audioRecord == null || audioRecord.state != AudioRecord.STATE_INITIALIZED) {
-            runCatching { cmdRec.close() }
-            runCatching { audioRecord?.release() }
-            finishPopupTurn("Boss, microphone abhi busy hai.", usingOverlay, 2400L)
-            return
-        }
-
-        recorder = audioRecord
-        if (runCatching { audioRecord.startRecording() }.isFailure) {
-            runCatching { cmdRec.close() }
-            runCatching { audioRecord.release() }
-            recorder = null
-            finishPopupTurn("Boss, microphone start nahi hua.", usingOverlay, 2400L)
-            return
+            overlay?.show("Vini", AarviPersona.WAITING_REPLY, isActiveListening = true)
         }
 
         offlineCmdWorker = Thread {
-            val frame = ShortArray(FRAME_SIZE)
-            val startedAt = System.currentTimeMillis()
-            var lastVoiceAt = startedAt
-            var heardAnything = false
-            var bestText = ""
+            runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_MORE_FAVORABLE) }
+            val minBuf = AudioRecord.getMinBufferSize(
+                SAMPLE_RATE,
+                AudioFormat.CHANNEL_IN_MONO,
+                AudioFormat.ENCODING_PCM_16BIT
+            ).coerceAtLeast(FRAME_SIZE * 8)
 
-            try {
-                while (running.get() && handlingCommand.get() && !Thread.currentThread().isInterrupted) {
-                    val now = System.currentTimeMillis()
-                    if (now - startedAt > 6000L) break
-                    if (heardAnything && now - lastVoiceAt > 700L) break
-                    if (!heardAnything && now - startedAt > 3500L) break
+            val audioRecord = runCatching {
+                AudioRecord(
+                    MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                    SAMPLE_RATE,
+                    AudioFormat.CHANNEL_IN_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT,
+                    minBuf
+                )
+            }.getOrNull()
 
-                    val read = audioRecord.read(frame, 0, frame.size)
-                    if (read <= 0) continue
-
-                    var sumSq = 0.0
-                    for (i in 0 until read) {
-                        val s = frame[i].toDouble() / 32768.0
-                        sumSq += s * s
-                    }
-                    val rmsPct = (sqrt(sumSq / read) * 420.0).toInt().coerceIn(0, 100)
-                    if (rmsPct >= 9) {
-                        heardAnything = true
-                        lastVoiceAt = now
-                    }
-
-                    val isFinal = cmdRec.acceptWaveForm(frame, read)
-                    val json = if (isFinal) cmdRec.result else cmdRec.partialResult
-                    val key = if (isFinal) "text" else "partial"
-                    val txt = runCatching { JSONObject(json).optString(key).trim() }.getOrDefault("")
-                    if (txt.isNotBlank() && txt != "[unk]") {
-                        if (txt != bestText) {
-                            bestText = txt
-                            if (usingOverlay) {
-                                overlay?.show("Vini", txt, isActiveListening = true)
-                            }
-                        }
-                        heardAnything = true
-                        lastVoiceAt = now
-                    }
-                    if (isFinal && bestText.isNotBlank()) break
-                }
-
-                val finalRaw = runCatching {
-                    JSONObject(cmdRec.finalResult).optString("text").trim()
-                }.getOrDefault("")
-                val command = if (finalRaw.isNotBlank() && finalRaw != "[unk]") finalRaw else bestText
-
+            if (audioRecord == null || audioRecord.state != AudioRecord.STATE_INITIALIZED) {
+                runCatching { audioRecord?.release() }
                 mainHandler.post {
-                    if (command.isBlank()) {
-                        finishPopupTurn(AarviPersona.UNCLEAR_REPLY, usingOverlay, 2200L)
-                    } else {
-                        executeBackgroundCommand(command, usingOverlay)
-                    }
+                    finishPopupTurn("Boss, microphone abhi busy hai.", usingOverlay, 1800L)
                 }
+                return@Thread
+            }
+
+            recorder = audioRecord
+            if (runCatching { audioRecord.startRecording() }.isFailure) {
+                runCatching { audioRecord.release() }
+                recorder = null
+                mainHandler.post {
+                    finishPopupTurn("Boss, microphone start nahi hua.", usingOverlay, 1800L)
+                }
+                return@Thread
+            }
+
+            val command = try {
+                vosk.useOfflineCommandRecognizer { cmdRec ->
+                    val frame = ShortArray(FRAME_SIZE)
+                    val startedAt = System.currentTimeMillis()
+                    var lastVoiceAt = startedAt
+                    var lastTextChangeAt = startedAt
+                    var heardAnything = false
+                    var bestText = ""
+
+                    while (running.get() && handlingCommand.get() && !Thread.currentThread().isInterrupted) {
+                        val now = System.currentTimeMillis()
+                        if (now - startedAt > 10_000L) break
+                        if (heardAnything && now - lastVoiceAt > 1600L && now - lastTextChangeAt > 1100L) break
+                        if (!heardAnything && now - startedAt > 4800L) break
+
+                        val read = audioRecord.read(frame, 0, frame.size)
+                        if (read <= 0) continue
+
+                        var sumSq = 0.0
+                        for (i in 0 until read) {
+                            val s = frame[i].toDouble() / 32768.0
+                            sumSq += s * s
+                        }
+                        val rmsPct = (sqrt(sumSq / read) * 420.0).toInt().coerceIn(0, 100)
+                        if (rmsPct >= 5) {
+                            heardAnything = true
+                            lastVoiceAt = now
+                        }
+
+                        val isFinal = runCatching { cmdRec.acceptWaveForm(frame, read) }.getOrDefault(false)
+                        val json = runCatching {
+                            if (isFinal) cmdRec.result else cmdRec.partialResult
+                        }.getOrDefault("{}")
+                        val key = if (isFinal) "text" else "partial"
+                        val txt = runCatching { JSONObject(json).optString(key).trim() }.getOrDefault("")
+                        if (txt.isNotBlank() && txt != "[unk]") {
+                            if (txt != bestText) {
+                                bestText = txt
+                                lastTextChangeAt = now
+                                lastVoiceAt = now
+                                if (usingOverlay) {
+                                    overlay?.show("Vini", txt, isActiveListening = true)
+                                }
+                            }
+                            heardAnything = true
+                        }
+                        // Exit crisply once Vosk finalizes AND user paused ~900ms since last new word
+                        if (isFinal && bestText.isNotBlank() && now - lastTextChangeAt >= 900L && now - lastVoiceAt >= 750L) break
+                    }
+
+                    val finalRaw = runCatching {
+                        JSONObject(cmdRec.finalResult).optString("text").trim()
+                    }.getOrDefault("")
+                    when {
+                        finalRaw.isNotBlank() && finalRaw != "[unk]" -> finalRaw
+                        else -> bestText
+                    }
+                }.orEmpty()
             } finally {
-                runCatching { cmdRec.close() }
                 runCatching { audioRecord.stop() }
                 runCatching { audioRecord.release() }
                 if (recorder === audioRecord) recorder = null
                 offlineCmdWorker = null
+            }
+
+            mainHandler.post {
+                if (!running.get() || !handlingCommand.get()) return@post
+                if (command.isBlank()) {
+                    finishPopupTurn(AarviPersona.UNCLEAR_REPLY, usingOverlay, 1500L)
+                } else {
+                    executeBackgroundCommand(command, usingOverlay)
+                }
             }
         }.apply {
             name = "aarvi-offline-cmd"
@@ -721,42 +894,112 @@ class RvWakeWordService : Service(), TextToSpeech.OnInitListener {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, localeTag)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, false)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 300L)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 650L)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 550L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 1500L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1600L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1200L)
         }
+        armCommandWatchdog(14_000L)
         runCatching { sr.startListening(intent) }.onFailure {
             listenForOfflineCommandWithVosk(usingOverlay)
         }
     }
 
+    private fun isStopFollowUpCommand(text: String): Boolean {
+        val norm = text.trim().lowercase().replace(Regex("[.,!?।]+"), " ").replace(Regex("\\s+"), " ")
+        val stopPhrases = setOf(
+            "bas", "bus", "band karo", "kuch nahi", "kuch nhi", "stop", "done",
+            "no", "nahi", "cancel", "thank you", "thanks", "ok thanks", "shukriya", "nothing"
+        )
+        return norm in stopPhrases
+    }
+
+    private fun shouldContinueFollowUp(actionName: String): Boolean {
+        return actionName in setOf(
+            "open_app",
+            "open_installed_app",
+            "open_settings",
+            "open_system_panel",
+            "youtube_search",
+            "web_search",
+            "prepare_message",
+            "prepare_call"
+        )
+    }
+
     private fun executeBackgroundCommand(command: String, usingOverlay: Boolean) {
+        if (isStopFollowUpCommand(command)) {
+            speakAndFinishPopup("Theek hai Boss.", true, "en-IN", 1.0f, usingOverlay, 1200L)
+            return
+        }
+        armCommandWatchdog(16_000L)
         _assistantState.value = AssistantState.PROCESSING
         if (usingOverlay) {
-            overlay?.show("${AarviPersona.NAME} · Processing", command, isActiveListening = true)
+            overlay?.show("Vini", command, isActiveListening = true)
         }
         serviceScope.launch {
             val activeSettings = settingsRepo.settingsFlow.first()
+            val isLocked = RvActionExecutor.isDeviceLocked(applicationContext)
 
             // 1. Always execute local offline commands FIRST (zero API key, zero internet)
             val localMatch = RvLocalCommandRouter.match(command)
             if (localMatch != null) {
-                val outcome = actionExecutor.execute(localMatch.toolCall, activeSettings, "")
+                if (localMatch.localAction == "unlock_phone") {
+                    if (isLocked) {
+                        openMainActivity(requestDismissKeyguard = true)
+                        speakAndFinishPopup(localMatch.reply, activeSettings.autoSpeak, activeSettings.language.speechLocale, activeSettings.speechRate, usingOverlay, 2200L)
+                    } else {
+                        speakAndFinishPopup("Boss, phone already unlocked hai.", activeSettings.autoSpeak, activeSettings.language.speechLocale, activeSettings.speechRate, usingOverlay, 1800L)
+                    }
+                    return@launch
+                }
+                val toolCall = localMatch.toolCall
+                if (toolCall == null) {
+                    // Instant offline conversational or math reply (never say "internet nahi hai")
+                    speakAndFinishPopup(localMatch.reply, activeSettings.autoSpeak, activeSettings.language.speechLocale, activeSettings.speechRate, usingOverlay, 2600L)
+                    return@launch
+                }
+                val outcome = actionExecutor.execute(toolCall, activeSettings, "")
                 val reply = outcome.speechText.ifBlank { localMatch.reply }
                 if (outcome.requiresConfirmation != null) {
-                    openMainActivity()
+                    openMainActivity(requestDismissKeyguard = isLocked)
+                    speakAndFinishPopup(reply, activeSettings.autoSpeak, activeSettings.language.speechLocale, activeSettings.speechRate, usingOverlay, 2400L)
+                    return@launch
                 }
-                speakAndFinishPopup(reply, activeSettings.autoSpeak, activeSettings.language.speechLocale, activeSettings.speechRate, usingOverlay, 3600L)
+                val actionName = toolCall.name
+                if (isLocked && shouldContinueFollowUp(actionName)) {
+                    // Ask Android's official fingerprint/face/PIN prompt so the requested app opens right after unlock
+                    openMainActivity(requestDismissKeyguard = true)
+                    speakAndFinishPopup(reply, activeSettings.autoSpeak, activeSettings.language.speechLocale, activeSettings.speechRate, usingOverlay, 2200L)
+                    return@launch
+                }
+                if (!isLocked && shouldContinueFollowUp(actionName) && outcome.ok && followUpDepth < 2) {
+                    val useOfflineFollowUp = activeSettings.operatingMode == OperatingMode.OFFLINE_ONLY ||
+                        !RvActionExecutor.isOnline(applicationContext)
+                    promptFollowUpCommand(activeSettings.language.speechLocale, activeSettings.speechRate, activeSettings.autoSpeak, usingOverlay, useOfflineFollowUp)
+                    return@launch
+                }
+                speakAndFinishPopup(reply, activeSettings.autoSpeak, activeSettings.language.speechLocale, activeSettings.speechRate, usingOverlay, 2200L)
                 return@launch
             }
 
             // 2. Check Offline Only mode or actual network connectivity before calling Gemini
+            val isOnlineQuestion = RvLocalCommandRouter.isLikelyOnlineQuestion(command)
             if (activeSettings.operatingMode == OperatingMode.OFFLINE_ONLY) {
-                speakAndFinishPopup(AarviPersona.OFFLINE_ONLY_REPLY, activeSettings.autoSpeak, activeSettings.language.speechLocale, activeSettings.speechRate, usingOverlay, 4000L)
+                val msg = if (isOnlineQuestion) {
+                    AarviPersona.OFFLINE_ONLY_REPLY
+                } else {
+                    "Boss, dobara bolo — app ka naam, tap, type, call, SMS, torch, alarm, timer ya settings bol sakte ho."
+                }
+                speakAndFinishPopup(msg, activeSettings.autoSpeak, activeSettings.language.speechLocale, activeSettings.speechRate, usingOverlay, 3600L)
                 return@launch
             }
             if (!RvActionExecutor.isOnline(applicationContext)) {
-                speakAndFinishPopup(AarviPersona.OFFLINE_REPLY, activeSettings.autoSpeak, activeSettings.language.speechLocale, activeSettings.speechRate, usingOverlay, 4000L)
+                val msg = if (isOnlineQuestion) {
+                    AarviPersona.OFFLINE_REPLY
+                } else {
+                    "Boss, ye command samajh nahi aaya — app kholne, tap, type, call, SMS, torch, alarm, timer ya settings bol sakte ho."
+                }
+                speakAndFinishPopup(msg, activeSettings.autoSpeak, activeSettings.language.speechLocale, activeSettings.speechRate, usingOverlay, 3600L)
                 return@launch
             }
 
@@ -820,10 +1063,44 @@ class RvWakeWordService : Service(), TextToSpeech.OnInitListener {
             }
 
             if (needsOpenApp) {
-                openMainActivity()
+                openMainActivity(requestDismissKeyguard = isLocked)
             }
-            speakAndFinishPopup(reply, activeSettings.autoSpeak, activeSettings.language.speechLocale, activeSettings.speechRate, usingOverlay, 4200L)
+            speakAndFinishPopup(reply, activeSettings.autoSpeak, activeSettings.language.speechLocale, activeSettings.speechRate, usingOverlay, 3200L)
         }
+    }
+
+    private fun promptFollowUpCommand(
+        localeTag: String,
+        speechRate: Float,
+        autoSpeak: Boolean,
+        usingOverlay: Boolean,
+        useOfflineCmd: Boolean
+    ) {
+        followUpDepth++
+        armCommandWatchdog(14_000L)
+        if (usingOverlay) {
+            overlay?.show("Vini", "Kya karna hai?", isActiveListening = true)
+        }
+        // Wait briefly (~650ms) so the launched app settles on screen before asking "Kya karna hai?"
+        mainHandler.postDelayed({
+            if (!running.get() || !handlingCommand.get()) return@postDelayed
+            if (autoSpeak) {
+                val playedFast = playFastFollowUpCue()
+                if (!playedFast && ttsReady) {
+                    speakAndThen("Kya karna hai?", localeTag, speechRate, 1500L) {
+                        mainHandler.post {
+                            startCommandCapture(localeTag, usingOverlay, useOfflineCmd)
+                        }
+                    }
+                    return@postDelayed
+                }
+                mainHandler.postDelayed({
+                    startCommandCapture(localeTag, usingOverlay, useOfflineCmd)
+                }, 480L)
+            } else {
+                startCommandCapture(localeTag, usingOverlay, useOfflineCmd)
+            }
+        }, 650L)
     }
 
     private fun speakAndFinishPopup(
@@ -834,14 +1111,15 @@ class RvWakeWordService : Service(), TextToSpeech.OnInitListener {
         usingOverlay: Boolean,
         holdMs: Long
     ) {
+        clearCommandWatchdog()
         if (autoSpeak && ttsReady) {
             _assistantState.value = AssistantState.SPEAKING
             if (usingOverlay) {
-                overlay?.show("${AarviPersona.NAME}", reply, isActiveListening = false, autoHideMs = holdMs)
+                overlay?.show("Vini", reply, isActiveListening = false, autoHideMs = holdMs)
             } else {
                 showHeadsUpPopupNotification(reply)
             }
-            speakAndThen(reply.replace(Regex("https?://\\S+"), ""), localeTag, speechRate) {
+            speakAndThen(reply.replace(Regex("https?://\\S+"), ""), localeTag, speechRate, 3800L) {
                 mainHandler.post { resumeStandbyAfterDelay(TTS_TAIL_GUARD_MS) }
             }
         } else {
@@ -875,7 +1153,13 @@ class RvWakeWordService : Service(), TextToSpeech.OnInitListener {
         }, delayMs)
     }
 
-    private fun speakAndThen(text: String, localeTag: String, rate: Float, after: () -> Unit) {
+    private fun speakAndThen(
+        text: String,
+        localeTag: String,
+        rate: Float,
+        timeoutMs: Long = 3800L,
+        after: () -> Unit
+    ) {
         val engine = tts ?: run {
             after()
             return
@@ -901,17 +1185,19 @@ class RvWakeWordService : Service(), TextToSpeech.OnInitListener {
             }
         })
         engine.speak(cleaned, TextToSpeech.QUEUE_FLUSH, null, uttId)
-        // Safety fallback if a device TTS engine drops onDone
         mainHandler.postDelayed({
             if (completed.compareAndSet(false, true)) after()
-        }, 4500L)
+        }, timeoutMs)
     }
 
     private fun cancelActiveCommandAndResume() {
+        clearCommandWatchdog()
+        followUpDepth = 0
         runCatching { commandRecognizer?.cancel() }
         runCatching { tts?.stop() }
-        stopOfflineAudioLoop()
+        stopOfflineAudioLoop(waitBriefly = false)
         abandonCommandAudioFocus()
+        releaseTurnWakeLocks()
         handlingCommand.set(false)
         _assistantState.value = AssistantState.STANDBY
         if (running.get() && !paused.get() && !audioFocusLost.get()) {
@@ -919,14 +1205,18 @@ class RvWakeWordService : Service(), TextToSpeech.OnInitListener {
         }
     }
 
-    private fun openMainActivity() {
+    private fun openMainActivity(requestDismissKeyguard: Boolean = false) {
         val launch = Intent(this, MainActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            if (requestDismissKeyguard) {
+                putExtra(MainActivity.EXTRA_REQUEST_DISMISS_KEYGUARD, true)
+            }
         }
         runCatching { startActivity(launch) }
     }
 
     private fun stopServiceAndCleanup() {
+        clearCommandWatchdog()
         running.set(false)
         paused.set(false)
         audioFocusLost.set(false)
@@ -936,8 +1226,10 @@ class RvWakeWordService : Service(), TextToSpeech.OnInitListener {
         _engineStatus.value = "Wake word stopped"
         abandonCommandAudioFocus()
         releaseTurnWakeLocks()
-        stopOfflineAudioLoop()
+        stopOfflineAudioLoop(waitBriefly = false)
         overlay?.hide()
+        runCatching { cuePool?.release() }
+        cuePool = null
         mainHandler.post {
             runCatching { commandRecognizer?.destroy() }
             commandRecognizer = null

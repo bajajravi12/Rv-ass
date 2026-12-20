@@ -137,6 +137,12 @@ class RvSecurityPolicyTest {
         assertFalse(RvSecurityPolicy.matchWakeWord("service is running fine", "Vini", 0.7f).matched)
         assertFalse(RvSecurityPolicy.matchWakeWord("only you can do it", "Vini", 0.7f).matched)
         assertFalse(RvSecurityPolicy.matchWakeWord("What time is it", "Vini", 0.5f).matched)
+
+        // Custom wake word must match strictly and stop matching default "Vini"
+        val customHit = RvSecurityPolicy.matchWakeWord("Jarvis YouTube kholo", "Jarvis", 0.7f)
+        assertTrue(customHit.matched)
+        assertEquals("youtube kholo", customHit.remainder)
+        assertFalse(RvSecurityPolicy.matchWakeWord("Vini YouTube kholo", "Jarvis", 0.7f).matched)
     }
 
     @Test
@@ -168,6 +174,34 @@ class RvSecurityPolicyTest {
         assertEquals("open_settings", displaySettings?.toolCall?.name)
         assertEquals("display", displaySettings?.toolCall?.args?.get("page"))
         assertEquals("prepare_call", com.rvassistant.android.automation.RvLocalCommandRouter.match("Rahul ko call karo")?.toolCall?.name)
+        assertEquals("prepare_message", com.rvassistant.android.automation.RvLocalCommandRouter.match("Rahul ko message karo hello")?.toolCall?.name)
+        assertEquals("open_app", com.rvassistant.android.automation.RvLocalCommandRouter.match("WhatsApp")?.toolCall?.name)
+        assertEquals("open_app", com.rvassistant.android.automation.RvLocalCommandRouter.match("what's up kholo")?.toolCall?.name)
+        assertEquals("open_app", com.rvassistant.android.automation.RvLocalCommandRouter.match("you tube chalao")?.toolCall?.name)
+        assertEquals("toggle_flashlight", com.rvassistant.android.automation.RvLocalCommandRouter.match("Ok Vini please torch on")?.toolCall?.name)
+        assertEquals(300, com.rvassistant.android.automation.RvLocalCommandRouter.match("five minute timer")?.toolCall?.args?.get("seconds"))
+        assertEquals(1800, com.rvassistant.android.automation.RvLocalCommandRouter.match("aadha ghanta timer lagao")?.toolCall?.args?.get("seconds"))
+        assertEquals("set_alarm", com.rvassistant.android.automation.RvLocalCommandRouter.match("subah chhe baje alarm lagao")?.toolCall?.name)
+        assertEquals("open_settings", com.rvassistant.android.automation.RvLocalCommandRouter.match("hotspot settings")?.toolCall?.name)
+        assertEquals("open_settings", com.rvassistant.android.automation.RvLocalCommandRouter.match("airplane mode")?.toolCall?.name)
+        assertEquals("unlock_phone", com.rvassistant.android.automation.RvLocalCommandRouter.match("phone unlock karo")?.localAction)
+        assertTrue(com.rvassistant.android.automation.RvLocalCommandRouter.match("25 plus 15")?.reply?.contains("40") == true)
+        assertTrue(com.rvassistant.android.automation.RvLocalCommandRouter.match("50 ka 10 percent")?.reply?.contains("5") == true)
+        assertEquals("open_installed_app", com.rvassistant.android.automation.RvLocalCommandRouter.match("Flipkart kholo")?.toolCall?.name)
+        assertEquals("open_installed_app", com.rvassistant.android.automation.RvLocalCommandRouter.match("open PhonePe")?.toolCall?.name)
+        assertTrue(RvSecurityPolicy.validateToolCall("open_installed_app", mapOf("app" to "Flipkart"), false, false).valid)
+        assertFalse(RvSecurityPolicy.validateToolCall("open_installed_app", mapOf("app" to "rm -rf /"), false, false).valid)
+        assertEquals("click_element", com.rvassistant.android.automation.RvLocalCommandRouter.match("tap Send")?.toolCall?.name)
+        assertEquals("enter_text", com.rvassistant.android.automation.RvLocalCommandRouter.match("type hello bhai")?.toolCall?.name)
+        assertEquals("screenshot", com.rvassistant.android.automation.RvLocalCommandRouter.match("screenshot lo")?.toolCall?.args?.get("panel"))
+        assertEquals("recents", com.rvassistant.android.automation.RvLocalCommandRouter.match("recent apps")?.toolCall?.args?.get("panel"))
+        assertEquals("power_menu", com.rvassistant.android.automation.RvLocalCommandRouter.match("power menu")?.toolCall?.args?.get("panel"))
+        assertEquals("vibrate", com.rvassistant.android.automation.RvLocalCommandRouter.match("vibrate mode")?.toolCall?.args?.get("action"))
+        assertEquals("sms", com.rvassistant.android.automation.RvLocalCommandRouter.match("Rahul ko sms bhejo hello")?.toolCall?.args?.get("platform"))
+        assertEquals("location", com.rvassistant.android.automation.RvLocalCommandRouter.match("location settings")?.toolCall?.args?.get("page"))
+        assertTrue(com.rvassistant.android.automation.RvLocalCommandRouter.isLikelyOnlineQuestion("explain black holes in simple Hindi"))
+        assertFalse(com.rvassistant.android.automation.RvLocalCommandRouter.isLikelyOnlineQuestion("abcd xyz"))
+        assertNotNull(com.rvassistant.android.automation.RvLocalCommandRouter.match("hello"))
         assertNull(com.rvassistant.android.automation.RvLocalCommandRouter.match("explain black holes in simple Hindi"))
     }
 }

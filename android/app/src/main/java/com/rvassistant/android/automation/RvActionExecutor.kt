@@ -1,5 +1,6 @@
 package com.rvassistant.android.automation
 
+import android.app.DownloadManager
 import android.app.KeyguardManager
 import android.content.ActivityNotFoundException
 import android.content.Context
@@ -16,6 +17,7 @@ import android.os.BatteryManager
 import android.os.Build
 import android.os.SystemClock
 import android.provider.AlarmClock
+import android.provider.MediaStore
 import android.provider.Settings
 import android.view.KeyEvent
 import com.rvassistant.android.data.DirectGeminiClient
@@ -88,6 +90,8 @@ class RvActionExecutor(
 
         return when (check.action) {
             "open_app" -> openRealApp((call.args["app"] ?: call.args["app_name"])?.toString().orEmpty())
+
+            "open_installed_app" -> openInstalledApp((call.args["app"] ?: call.args["app_name"])?.toString().orEmpty())
 
             "web_search" -> {
                 val query = call.args["query"]?.toString()?.trim().orEmpty()
@@ -241,12 +245,18 @@ class RvActionExecutor(
             "prepare_message" -> {
                 val recipient = call.args["recipient"]?.toString()?.trim().orEmpty()
                 val message = call.args["message"]?.toString()?.trim().orEmpty()
+                val platform = call.args["platform"]?.toString()?.lowercase()?.trim().orEmpty().ifBlank { "whatsapp" }
                 val confirmation = PendingMessageConfirmation(
                     id = call.id,
                     recipient = recipient,
                     message = message,
-                    prompt = "Open WhatsApp draft to $recipient with message:\n\"$message\"?\n\nYou will still tap Send inside WhatsApp.",
-                    kind = "message"
+                    prompt = if (platform == "sms") {
+                        "Open SMS draft to $recipient with message:\n\"$message\"?\n\nYou will still tap Send."
+                    } else {
+                        "Open WhatsApp draft to $recipient with message:\n\"$message\"?\n\nYou will still tap Send inside WhatsApp."
+                    },
+                    targetApp = platform,
+                    kind = if (platform == "sms") "sms" else "message"
                 )
                 if (!settings.confirmMessages) {
                     launchApprovedMessageDraft(confirmation)
@@ -254,8 +264,8 @@ class RvActionExecutor(
                     ActionOutcome(
                         ok = true,
                         status = ActionStatus.AWAITING_CONFIRMATION,
-                        summary = "Draft prepared for $recipient. Waiting for explicit approval before opening WhatsApp.",
-                        speechText = "Boss, $recipient ke liye message ready hai. Approve karne par WhatsApp draft khul jayega.",
+                        summary = "Draft prepared for $recipient. Waiting for explicit approval.",
+                        speechText = "Boss, $recipient ke liye message ready hai. Approve karne par draft khul jayega.",
                         requiresConfirmation = confirmation
                     )
                 }
@@ -371,6 +381,30 @@ class RvActionExecutor(
             }
         }
 
+        if (confirmation.kind == "sms") {
+            val digits = confirmation.recipient.filter { it.isDigit() || it == '+' }
+            val smsUri = if (digits.length >= 6) Uri.parse("smsto:$digits") else Uri.parse("smsto:")
+            val smsIntent = Intent(Intent.ACTION_SENDTO, smsUri).apply {
+                putExtra("sms_body", confirmation.message)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            return runCatching {
+                context.startActivity(smsIntent)
+                ActionOutcome(
+                    ok = true,
+                    status = ActionStatus.EXECUTED,
+                    summary = "Opened SMS draft for ${confirmation.recipient}. Tap Send to deliver.",
+                    speechText = if (locked) {
+                        "Boss, screen locked hai. SMS draft ke liye phone unlock karo."
+                    } else {
+                        "Ho gaya Boss! SMS draft khol diya hai."
+                    }
+                )
+            }.getOrElse {
+                ActionOutcome(false, ActionStatus.FAILED, "Could not open SMS app.", speechText = "Boss, SMS app nahi khul paya.")
+            }
+        }
+
         val waUrl = RvSecurityPolicy.buildWhatsAppDraftUrl(confirmation.message)
         val waIntent = Intent(Intent.ACTION_VIEW, Uri.parse(waUrl)).apply {
             setPackage("com.whatsapp")
@@ -431,43 +465,164 @@ class RvActionExecutor(
         val entry = RvSecurityPolicy.resolveApp(rawName)
             ?: return ActionOutcome(false, ActionStatus.BLOCKED, "Unsupported app \"$rawName\".")
 
-        val intent: Intent? = when (entry.id) {
-            "settings" -> Intent(Settings.ACTION_SETTINGS)
-            "phone" -> Intent(Intent.ACTION_DIAL)
-            else -> context.packageManager.getLaunchIntentForPackage(entry.packageName)
+        val candidates = buildList<Intent> {
+            when (entry.id) {
+                "settings" -> add(Intent(Settings.ACTION_SETTINGS))
+                "phone" -> add(Intent(Intent.ACTION_DIAL))
+                "camera" -> {
+                    context.packageManager.getLaunchIntentForPackage(entry.packageName)?.let(::add)
+                    add(Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA))
+                }
+                "clock" -> {
+                    context.packageManager.getLaunchIntentForPackage(entry.packageName)?.let(::add)
+                    add(Intent(AlarmClock.ACTION_SHOW_ALARMS))
+                }
+                "calculator" -> {
+                    context.packageManager.getLaunchIntentForPackage(entry.packageName)?.let(::add)
+                    add(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_CALCULATOR))
+                }
+                "gallery" -> {
+                    context.packageManager.getLaunchIntentForPackage(entry.packageName)?.let(::add)
+                    add(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_GALLERY))
+                    add(Intent(Intent.ACTION_VIEW).apply { type = "image/*" })
+                }
+                "chrome" -> {
+                    context.packageManager.getLaunchIntentForPackage(entry.packageName)?.let(::add)
+                    add(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_BROWSER))
+                }
+                "gmail" -> {
+                    context.packageManager.getLaunchIntentForPackage(entry.packageName)?.let(::add)
+                    add(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_EMAIL))
+                }
+                "spotify" -> {
+                    context.packageManager.getLaunchIntentForPackage(entry.packageName)?.let(::add)
+                    add(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_MUSIC))
+                }
+                "files" -> {
+                    context.packageManager.getLaunchIntentForPackage(entry.packageName)?.let(::add)
+                    add(Intent(DownloadManager.ACTION_VIEW_DOWNLOADS))
+                }
+                "maps" -> {
+                    context.packageManager.getLaunchIntentForPackage(entry.packageName)?.let(::add)
+                    add(Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0")))
+                }
+                else -> context.packageManager.getLaunchIntentForPackage(entry.packageName)?.let(::add)
+            }
         }
 
-        if (intent == null) {
+        if (candidates.isEmpty()) {
             return ActionOutcome(
                 ok = false,
                 status = ActionStatus.FAILED,
-                summary = "${entry.label} (${entry.packageName}) is not installed on this device."
+                summary = "${entry.label} (${entry.packageName}) is not installed on this device.",
+                speechText = "Boss, ${entry.label} phone mein nahi mila."
             )
         }
 
-        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         val locked = isDeviceLocked(context)
-        return try {
-            context.startActivity(intent)
+        var lastError: String? = null
+        for (intent in candidates) {
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            try {
+                context.startActivity(intent)
+                return ActionOutcome(
+                    ok = true,
+                    status = ActionStatus.EXECUTED,
+                    summary = if (locked) {
+                        "Requested ${entry.label} — unlock phone to open it."
+                    } else {
+                        "Launched ${entry.label} on this device."
+                    },
+                    speechText = if (locked) {
+                        "Boss, screen locked hai. ${entry.label} kholne ke liye phone unlock karo."
+                    } else {
+                        "${entry.label} khol diya hai."
+                    }
+                )
+            } catch (e: Exception) {
+                lastError = e.message
+            }
+        }
+        return ActionOutcome(
+            ok = false,
+            status = ActionStatus.FAILED,
+            summary = "Android blocked launching ${entry.label}: ${lastError ?: "app not found"}",
+            speechText = "Boss, ${entry.label} open nahi ho paya."
+        )
+    }
+
+    private fun openInstalledApp(rawQuery: String): ActionOutcome {
+        // First try allowlisted/OEM fallback apps if query matches them closely
+        if (RvSecurityPolicy.resolveApp(rawQuery) != null) {
+            return openRealApp(rawQuery)
+        }
+        val cleaned = rawQuery.trim()
+        val normQuery = cleaned.lowercase(Locale.ROOT).replace(Regex("[^a-z0-9\\u0900-\\u097f]"), "")
+        if (normQuery.length < 2) {
+            return ActionOutcome(false, ActionStatus.FAILED, "App name too short.", speechText = "Boss, app ka naam dobara bolo.")
+        }
+
+        val launcherIntent = Intent(Intent.ACTION_MAIN).apply {
+            addCategory(Intent.CATEGORY_LAUNCHER)
+        }
+        val pm = context.packageManager
+        val resolvedApps = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.queryIntentActivities(launcherIntent, PackageManager.ResolveInfoFlags.of(0))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.queryIntentActivities(launcherIntent, 0)
+            }
+        }.getOrDefault(emptyList())
+
+        val candidates = resolvedApps.map { info ->
+            val label = info.loadLabel(pm)?.toString()?.trim().orEmpty()
+            val normLabel = label.lowercase(Locale.ROOT).replace(Regex("[^a-z0-9\\u0900-\\u097f]"), "")
+            val pkg = info.activityInfo.packageName
+            Triple(label, normLabel, pkg)
+        }.filter { it.second.isNotEmpty() }
+
+        val match = candidates.firstOrNull { it.second == normQuery }
+            ?: candidates.firstOrNull { it.second.startsWith(normQuery) }
+            ?: candidates.firstOrNull { it.second.contains(normQuery) || (normQuery.length >= 4 && normQuery.contains(it.second) && it.second.length >= 3) }
+
+        if (match == null) {
+            return ActionOutcome(
+                ok = false,
+                status = ActionStatus.FAILED,
+                summary = "App \"$cleaned\" not found among installed apps.",
+                speechText = "Boss, $cleaned phone mein installed nahi mila."
+            )
+        }
+
+        val launch = pm.getLaunchIntentForPackage(match.third)?.apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        } ?: return ActionOutcome(
+            ok = false,
+            status = ActionStatus.FAILED,
+            summary = "Could not create launch intent for ${match.first}.",
+            speechText = "Boss, ${match.first} open nahi ho paya."
+        )
+
+        val locked = isDeviceLocked(context)
+        return runCatching {
+            context.startActivity(launch)
             ActionOutcome(
                 ok = true,
                 status = ActionStatus.EXECUTED,
-                summary = if (locked) {
-                    "Requested ${entry.label} — unlock phone to open it."
-                } else {
-                    "Launched ${entry.label} on this device."
-                },
+                summary = if (locked) "Requested ${match.first} — unlock phone to open it." else "Launched ${match.first} on this device.",
                 speechText = if (locked) {
-                    "Boss, screen locked hai. ${entry.label} kholne ke liye phone unlock karo."
+                    "Boss, screen locked hai. ${match.first} kholne ke liye phone unlock karo."
                 } else {
-                    "${entry.label} khol diya hai."
+                    "${match.first} khol diya hai."
                 }
             )
-        } catch (e: Exception) {
+        }.getOrElse { e ->
             ActionOutcome(
                 ok = false,
                 status = ActionStatus.FAILED,
-                summary = "Android blocked launching ${entry.label}: ${e.message}"
+                summary = "Android blocked launching ${match.first}: ${e.message}",
+                speechText = "Boss, ${match.first} open nahi ho paya."
             )
         }
     }
@@ -552,6 +707,36 @@ class RvActionExecutor(
                         "Enable Accessibility Settings to open Notifications."
                     )
                 ax.openNotifications()
+            }
+
+            "recents" -> {
+                val ax = RvAccessibilityService.instance
+                    ?: return ActionOutcome(
+                        false,
+                        ActionStatus.PERMISSION_REQUIRED,
+                        "Enable Accessibility Settings to open Recent apps."
+                    )
+                ax.openRecents()
+            }
+
+            "screenshot" -> {
+                val ax = RvAccessibilityService.instance
+                    ?: return ActionOutcome(
+                        false,
+                        ActionStatus.PERMISSION_REQUIRED,
+                        "Enable Accessibility Settings to take a screenshot."
+                    )
+                ax.takeScreenshot()
+            }
+
+            "power_menu" -> {
+                val ax = RvAccessibilityService.instance
+                    ?: return ActionOutcome(
+                        false,
+                        ActionStatus.PERMISSION_REQUIRED,
+                        "Enable Accessibility Settings to open the Power menu."
+                    )
+                ax.openPowerMenu()
             }
 
             "internet" -> {
@@ -774,7 +959,19 @@ class RvActionExecutor(
                 }
                 "unmute" -> {
                     am.adjustStreamVolume(stream, AudioManager.ADJUST_UNMUTE, AudioManager.FLAG_SHOW_UI)
+                    runCatching { am.ringerMode = AudioManager.RINGER_MODE_NORMAL }
                     ActionOutcome(true, ActionStatus.EXECUTED, "Media volume unmuted.", "Ho gaya Boss, volume unmute kar diya.")
+                }
+                "vibrate" -> {
+                    val ok = runCatching {
+                        am.ringerMode = AudioManager.RINGER_MODE_VIBRATE
+                        true
+                    }.getOrDefault(false)
+                    if (ok) {
+                        ActionOutcome(true, ActionStatus.EXECUTED, "Phone set to vibrate mode.", "Ho gaya Boss, vibrate mode on hai.")
+                    } else {
+                        ActionOutcome(false, ActionStatus.FAILED, "Android DND policy blocked vibrate mode.", "Boss, vibrate mode ke liye Do Not Disturb permission chahiye.")
+                    }
                 }
                 "max" -> {
                     val max = am.getStreamMaxVolume(stream)
@@ -856,19 +1053,35 @@ class RvActionExecutor(
         val action = when (page) {
             "wifi" -> Settings.ACTION_WIFI_SETTINGS
             "bluetooth" -> Settings.ACTION_BLUETOOTH_SETTINGS
-            "display" -> Settings.ACTION_DISPLAY_SETTINGS
+            "hotspot" -> Settings.ACTION_WIRELESS_SETTINGS
+            "airplane" -> Settings.ACTION_AIRPLANE_MODE_SETTINGS
+            "display", "dark_mode" -> Settings.ACTION_DISPLAY_SETTINGS
             "sound" -> Settings.ACTION_SOUND_SETTINGS
             "battery" -> Settings.ACTION_BATTERY_SAVER_SETTINGS
             "apps" -> Settings.ACTION_APPLICATION_SETTINGS
             "accessibility" -> Settings.ACTION_ACCESSIBILITY_SETTINGS
             "date" -> Settings.ACTION_DATE_SETTINGS
+            "location" -> Settings.ACTION_LOCATION_SOURCE_SETTINGS
+            "storage" -> Settings.ACTION_INTERNAL_STORAGE_SETTINGS
+            "privacy" -> Settings.ACTION_PRIVACY_SETTINGS
+            "security" -> Settings.ACTION_SECURITY_SETTINGS
+            "language" -> Settings.ACTION_LOCALE_SETTINGS
+            "nfc" -> Settings.ACTION_NFC_SETTINGS
+            "cast" -> Settings.ACTION_CAST_SETTINGS
+            "sim" -> Settings.ACTION_DATA_ROAMING_SETTINGS
+            "notifications" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                Settings.ACTION_ALL_APPS_NOTIFICATION_SETTINGS
+            } else {
+                Settings.ACTION_SETTINGS
+            }
+            "developer" -> Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS
             else -> Settings.ACTION_SETTINGS
         }
         return launchSettingsIntent(
             intent = Intent(action),
             fallback = Intent(Settings.ACTION_SETTINGS),
             summary = "Opened Android $page settings.",
-            speech = "Ho gaya Boss, settings khol di hain."
+            speech = "Ho gaya Boss, $page settings khol di hain."
         )
     }
 }

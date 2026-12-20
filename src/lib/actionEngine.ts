@@ -444,24 +444,14 @@ export function matchWakeWord(
     return { matched: false, remainder: '', confidence: 0 };
   }
 
-  const variants = new Set<string>([
-    normalizedPhrase,
-    'vini',
-    'vinny',
-    'vinnie',
-    'veeni',
-    'wini',
-    'winnie',
-    'विनी',
-    'वीनी',
-  ]);
+  const isDefaultVini = ['vini', 'vinny', 'vinnie', 'veeni', 'wini', 'winnie', 'विनी', 'वीनी'].includes(normalizedPhrase);
+  const variants = new Set<string>([normalizedPhrase]);
 
-  if (sensitivity >= 0.72) {
-    variants.add('veeny');
-    variants.add('veni');
-    variants.add('bini');
-    variants.add('binny');
-    variants.add('we knee');
+  if (isDefaultVini) {
+    ['vini', 'vinny', 'vinnie', 'veeni', 'wini', 'winnie', 'विनी', 'वीनी'].forEach((v) => variants.add(v));
+    if (sensitivity >= 0.72) {
+      ['veeny', 'veni', 'bini', 'binny', 'we knee'].forEach((v) => variants.add(v));
+    }
   }
 
   for (const variant of variants) {

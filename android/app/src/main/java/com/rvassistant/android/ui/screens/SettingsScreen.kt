@@ -62,7 +62,9 @@ fun SettingsScreen(
     discoveredModels: List<String>,
     discoveringModels: Boolean,
     downloadingModel: Boolean,
+    wakeWordFeedback: String?,
     onUpdate: ((AssistantSettings) -> AssistantSettings) -> Unit,
+    onSaveWakePhrase: (String) -> Unit,
     onSaveApiKeyAt: (Int, String) -> Boolean,
     onClearApiKeyAt: (Int) -> Unit,
     onDiscoverModels: () -> Unit,
@@ -495,16 +497,29 @@ fun SettingsScreen(
                     OutlinedTextField(
                         value = wakeDraft,
                         onValueChange = { wakeDraft = it },
-                        label = { Text("Wake Phrase (Default: Vini)") },
+                        label = { Text("Custom Wake Phrase (Default: Vini)") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
                     OutlinedButton(
-                        onClick = { onUpdate { it.copy(wakeWordPhrase = wakeDraft.trim().ifBlank { AarviPersona.DEFAULT_WAKE_PHRASE }) } },
+                        onClick = { onSaveWakePhrase(wakeDraft) },
                         shape = RoundedCornerShape(8.dp)
                     ) {
                         Text("Save Wake Phrase", fontSize = 12.sp)
                     }
+                    if (!wakeWordFeedback.isNullOrBlank()) {
+                        val isWarning = wakeWordFeedback.contains("NOT in the offline", ignoreCase = true)
+                        Text(
+                            wakeWordFeedback,
+                            fontSize = 11.sp,
+                            color = if (isWarning) RvColors.DangerPrimary else RvColors.AccentPrimary
+                        )
+                    }
+                    Text(
+                        "Offline tip: common English/Indian-English words (like Vini, Buddy, Computer, Jarvis, Hello) work best in the local en-IN model. Unusual spellings may not exist in the offline dictionary.",
+                        fontSize = 11.sp,
+                        color = RvColors.TextSecondary
+                    )
 
                     ToggleSetting(
                         title = "Speak replies aloud (TTS)",
